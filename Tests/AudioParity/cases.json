@@ -1,0 +1,80 @@
+{
+  "ADI-Q": {
+    "archive": "ac329fe4f1c9c52e1a7746b8b91ec05f3166601e5504cb730447eaa778379341",
+    "recall_while_active": ["bell", "two-bands"],
+    "first_callback_references": {"bell": "bell", "two-bands": "two-bands-first-frame"},
+    "settings": {
+      "default": {},
+      "bell": {
+        "filter_status0_filter_status": 1,
+        "freq0_freq": 0.56,
+        "gain0_gain": 0.62,
+        "q0_q": 0.52
+      },
+      "two-bands": {
+        "filter_status0_filter_status": 1,
+        "filter_type0_filter_type": 0.4,
+        "freq0_freq": 0.37,
+        "filter_status1_filter_status": 1,
+        "freq1_freq": 0.73,
+        "gain1_gain": 0.38
+      }
+    }
+  },
+  "ADI-L": {
+    "archive": "4989558707e6d47d50e93f767b59094802a8b0f53ab50a7c31376d1acbef4927",
+    "settings": {
+      "default": {},
+      "drive": {
+        "character": 0.5714285714285714,
+        "input_gain_db": 0.25,
+        "output_level_db": 0.95
+      },
+      "linked-oversampling": {
+        "character": 0.2857142857142857,
+        "input_gain_db": 0.35,
+        "oversampling": 0.2,
+        "true_peak_limiting": 1,
+        "transient_link": 0.38
+      }
+    }
+  },
+  "ADI-Clip": {
+    "archive": "2d0c40bc2e3e2dba2635b4626b39c7ddd725868de10d998a6ce27f7f8313d5ab",
+    "primed": {"coloured-after-smooth": "coloured"},
+    "settings": {
+      "default": {},
+      "coloured": {
+        "soft_mode": 0.42857142857142855,
+        "input_gain_db": 0.64,
+        "soften": 0.65
+      },
+      "four-band": {
+        "4_band_mode": 1,
+        "multi_soft_mode_2": 0.7142857142857143,
+        "multi_soften_2": 0.72,
+        "multi_ingain_2_db": 0.67,
+        "multi_ingain_4_db": 0.6
+      }
+    }
+  },
+  "ADI Still": {
+    "archive": "b70000a281d2191c5f88fbe053dfcbc06591c3aa04d8185cfd85ac30aac5bb5e",
+    "settings": {
+      "default": {},
+      "broad": {
+        "amount": 0.84,
+        "band_1_sensitivity_db": 0.7,
+        "mix": 0.77
+      },
+      "linked-narrow": {
+        "mode": 1,
+        "stereo_link": 0.36,
+        "focus": 0.72,
+        "band_2_enabled": 1,
+        "band_2_sensitivity_db": 0.77,
+        "input_trim_db": 0.58
+      }
+    }
+  }
+}

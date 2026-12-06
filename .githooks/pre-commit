@@ -1,0 +1,3 @@
+#!/bin/sh
+# Refuse a commit whose files hold a word that must not be published (scripts/word_guard.py).
+exec python scripts/word_guard.py --allow-missing

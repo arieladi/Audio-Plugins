@@ -1,0 +1,40 @@
+cmake_minimum_required(VERSION 3.24)
+project(ADIG VERSION 0.1.7 LANGUAGES C CXX)
+if(PROJECT_IS_TOP_LEVEL)
+    include("${CMAKE_CURRENT_SOURCE_DIR}/../../cmake/SuiteDependencies.cmake")
+endif()
+add_subdirectory(Source/adi/mix/gate)
+juce_add_plugin(ADIG
+    COMPANY_NAME "ADI" BUNDLE_ID "audio.adi.gate" PRODUCT_NAME "ADI-G"
+    PLUGIN_MANUFACTURER_CODE Adia PLUGIN_CODE Adig
+    VERSION ${PROJECT_VERSION} FORMATS VST3 VST3_CATEGORIES Fx Dynamics
+    NEEDS_MIDI_INPUT TRUE COPY_PLUGIN_AFTER_BUILD FALSE
+    EDITOR_WANTS_KEYBOARD_FOCUS TRUE)
+adi_add_clap(ADIG gate CHECKED_STATE)
+target_sources(ADIG PRIVATE Source/Processor.cpp Source/Editor.cpp Source/Parameters.cpp
+    Source/GateAudio.cpp Source/Quality.cpp)
+target_include_directories(ADIG PRIVATE Source)
+target_link_libraries(ADIG PRIVATE adi_mix_gate juce::juce_audio_utils
+    PUBLIC juce::juce_recommended_config_flags)
+target_compile_definitions(ADIG PUBLIC JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_VST3_CAN_REPLACE_VST2=0)
+if(MSVC)
+    target_compile_options(ADIG PRIVATE /fp:precise /utf-8)
+endif()
+include(CTest)
+if(BUILD_TESTING)
+    add_executable(ADIGQualityTests tests/test_quality.cpp Source/Quality.cpp)
+    target_compile_features(ADIGQualityTests PRIVATE cxx_std_20)
+    add_test(NAME ADIGQualityTests COMMAND ADIGQualityTests)
+    add_executable(ADIGClassicTests tests/test_mix_gate.cpp)
+    target_link_libraries(ADIGClassicTests PRIVATE adi_mix_gate)
+    add_test(NAME ADIGClassicTests COMMAND ADIGClassicTests)
+    add_executable(ADIGStyleTests tests/test_gate_styles.cpp)
+    target_link_libraries(ADIGStyleTests PRIVATE adi_mix_gate)
+    add_test(NAME ADIGStyleTests COMMAND ADIGStyleTests)
+    add_executable(ADIGMidiTests tests/test_processor_midi.cpp)
+    target_compile_features(ADIGMidiTests PRIVATE cxx_std_20)
+    target_include_directories(ADIGMidiTests SYSTEM PRIVATE "$<TARGET_PROPERTY:ADIG,INCLUDE_DIRECTORIES>")
+    target_compile_definitions(ADIGMidiTests PRIVATE "$<TARGET_PROPERTY:ADIG,COMPILE_DEFINITIONS>")
+    target_link_libraries(ADIGMidiTests PRIVATE ADIG)
+    add_test(NAME ADIGMidiTests COMMAND ADIGMidiTests)
+endif()

@@ -1,0 +1,45 @@
+SSE math subset for ADI Still
+
+Source: VCV Rack's explicitly zlib-licensed derivative of Julien Pommier's
+sse_mathfun. This is the file-specific zlib license, not the Rack application
+license; no Rack application/framework/common.hpp code is included.
+Repository: https://github.com/VCVRack/Rack
+Commit: 8ea470f343058ade6f75f16d503a1eb330e1700c (v2.6.4)
+File: include/simd/sse_mathfun.h
+URL: https://raw.githubusercontent.com/VCVRack/Rack/8ea470f343058ade6f75f16d503a1eb330e1700c/include/simd/sse_mathfun.h
+
+Local adaptation: SseMathfun.h retains only log_ps, exp_ps and sincos_ps, with
+their upstream origin/modification statement and complete zlib notice. The
+common.hpp include is replaced by emmintrin.h. The selected function bodies
+are unchanged. These packaging changes are not the upstream distribution.
+The independent guarded array wrappers and stable small-argument polynomials
+are in Source/FastMath.cpp, not part of the upstream file.
+
+The wrappers use SSE2 only when the compiler target guarantees it, otherwise
+standard scalar functions. No runtime allocation, locks, ISA dispatch or lazy
+initialization occurs. No AVX2/FMA or global fast-math flags are introduced.
+MSVC /fp:precise or other compilers' -ffp-contract=off applies only to the helper
+source. These approximations are not bit-identical to standard scalar math.
+
+complexExp accepts real input in [-28,2.2] and phase in [-8192,8192] in the SIMD
+path. log1p accepts [0,1e30] and uses a nine-term polynomial at x<=.125, otherwise
+log(u)*x/(u-1), u=fl(1+x), with safe zero handling. expm1 accepts [-80,80] and
+uses a ten-term polynomial at |x|<=.5, otherwise exp(x)-1. Unsupported/nonfinite
+lanes force scalar evaluation for their entire four-element group; tails are
+scalar. Stable log1p/expm1 also detect nonzero subnormal input by integer bits
+and use scalar fallback, preserving CRT tiny-input/signed-zero behavior under
+FTZ/DAZ instead of admitting flushed values through floating comparisons.
+The same selected functions and polynomial arithmetic passed isolated
+FTZ-on/off tests before integration (complex relative error below2.93e-7,
+log1p at most2ULP, expm1 at most3ULP on the tested domains).
+
+phaseLogMask reads a disjoint real input array and writes a complex array with
+zero imaginary components. It computes gainScale=effectiveMix*responseTrim,
+dryGain=1-effectiveMix, then log(max(1e-12,gainScale*exp(input)+dryGain)), retaining
+the multiply/add order. SIMD requires input in [-28,2.2], finite constants and
+finite mixed results; otherwise scalar fallback preserves standard behavior.
+
+All array APIs accept unaligned addresses and return without writing for null
+pointers or nonpositive counts. Concurrent calls require disjoint writable
+arrays. They do not change the caller's floating-point control register.
+Retain the zlib notice with source distributions and mark any further changes.

@@ -1,0 +1,10 @@
+ADI-Q dependency source origin
+
+Source: https://github.com/ZL-Audio/highway
+Revision: 2607d3b5b0113992fe84d3848859eae13b3b52c1
+Upstream project: Google Highway
+Licenses: Apache-2.0 or BSD-3-Clause, with per-file exceptions in LICENSE.
+The pinned tracked source is included without Git metadata.
+ADI-Q disables optional examples, tests, installation and contrib builds.
+The Windows x64 build uses static dispatch on the compiler's SSE2 baseline;
+it does not require AVX2. Original source notices are retained.

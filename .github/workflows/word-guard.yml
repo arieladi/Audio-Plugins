@@ -1,0 +1,25 @@
+name: word guard
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  guard:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Files
+        env:
+          WORD_GUARD_LIST: ${{ secrets.WORD_GUARD_LIST }}
+        run: python3 scripts/word_guard.py --list /nonexistent --allow-missing
+      - name: Commit messages of this change
+        if: github.event_name == 'pull_request'
+        env:
+          WORD_GUARD_LIST: ${{ secrets.WORD_GUARD_LIST }}
+        run: python3 scripts/word_guard.py --list /nonexistent --allow-missing --range "origin/${{ github.base_ref }}..HEAD"

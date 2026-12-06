@@ -1,0 +1,3 @@
+#!/bin/sh
+# Refuse a commit message that holds such a word.
+exec python scripts/word_guard.py --allow-missing --message-file "$1"

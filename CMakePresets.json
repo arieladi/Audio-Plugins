@@ -1,0 +1,130 @@
+{
+  "version": 3,
+  "configurePresets": [
+    {
+      "name": "windows",
+      "displayName": "Windows x64 / Visual Studio 2022",
+      "generator": "Visual Studio 17 2022",
+      "architecture": "x64",
+      "binaryDir": "${sourceDir}/build-suite/windows-x64",
+      "cacheVariables": {
+        "BUILD_TESTING": "ON"
+      }
+    },
+    {
+      "name": "windows-q",
+      "inherits": "windows",
+      "displayName": "ADI-Q / Windows x64",
+      "binaryDir": "${sourceDir}/build-q-juce9",
+      "cacheVariables": {
+        "ADI_BUILD_Q": "ON",
+        "ADI_BUILD_STILL": "OFF",
+        "ADI_BUILD_L": "OFF",
+        "ADI_BUILD_CLIP": "OFF"
+      }
+    },
+    {
+      "name": "macos-arm64",
+      "displayName": "macOS / Apple silicon",
+      "generator": "Xcode",
+      "binaryDir": "${sourceDir}/build-suite/macos-arm64",
+      "cacheVariables": {
+        "BUILD_TESTING": "ON",
+        "CMAKE_OSX_ARCHITECTURES": "arm64",
+        "CMAKE_OSX_DEPLOYMENT_TARGET": "11.0"
+      },
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Darwin"
+      }
+    },
+    {
+      "name": "macos-universal",
+      "displayName": "macOS / Universal 2",
+      "generator": "Xcode",
+      "binaryDir": "${sourceDir}/build-suite/macos-universal",
+      "cacheVariables": {
+        "BUILD_TESTING": "ON",
+        "CMAKE_OSX_ARCHITECTURES": "arm64;x86_64",
+        "CMAKE_OSX_DEPLOYMENT_TARGET": "11.0"
+      },
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Darwin"
+      }
+    }
+  ],
+  "buildPresets": [
+    {
+      "name": "release",
+      "configurePreset": "windows",
+      "configuration": "Release",
+      "jobs": 2
+    },
+    {
+      "name": "release-q",
+      "configurePreset": "windows-q",
+      "configuration": "Release",
+      "jobs": 2,
+      "targets": [
+        "ADIQ_VST3",
+        "ADIQ_CLAP",
+        "ADIQ_Standalone",
+        "ADIQTests"
+      ]
+    },
+    {
+      "name": "macos-arm64-release",
+      "configurePreset": "macos-arm64",
+      "configuration": "Release",
+      "jobs": 2
+    },
+    {
+      "name": "macos-universal-release",
+      "configurePreset": "macos-universal",
+      "configuration": "Release",
+      "jobs": 2
+    }
+  ],
+  "testPresets": [
+    {
+      "name": "release",
+      "configurePreset": "windows",
+      "configuration": "Release",
+      "output": {
+        "outputOnFailure": true
+      }
+    },
+    {
+      "name": "release-q",
+      "configurePreset": "windows-q",
+      "configuration": "Release",
+      "filter": {
+        "include": {
+          "name": "^ADIQTests$"
+        }
+      },
+      "output": {
+        "outputOnFailure": true
+      }
+    },
+    {
+      "name": "macos-arm64-release",
+      "configurePreset": "macos-arm64",
+      "configuration": "Release",
+      "output": {
+        "outputOnFailure": true
+      }
+    },
+    {
+      "name": "macos-universal-release",
+      "configurePreset": "macos-universal",
+      "configuration": "Release",
+      "output": {
+        "outputOnFailure": true
+      }
+    }
+  ]
+}

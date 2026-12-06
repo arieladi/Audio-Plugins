@@ -1,0 +1,191 @@
+ADI-Q DSP/controller source origin
+
+Project: ZL Equalizer
+Source: https://github.com/ZL-Audio/ZLEqualizer
+Revision: 64f8364a3e640ad99ccc12f13702cb7343c82452
+Copyright: 2023-2026 zsliu98; retain each original source notice.
+License: GNU Affero General Public License Version 3; see LICENSE.md.
+
+Included subset: source/dsp, source/zlp, source/chore/thread/notifier.hpp.
+The upstream editor, logos, fonts, preset resources, packaging and application
+state management are not included. ADI-Q has its own processor, editor and state.
+The local reference checkout is preserved unchanged.
+
+The zldsp_fft subdirectory is a separate Apache-2.0 dependency:
+https://github.com/ZL-Audio/zldsp_fft
+Revision: b741fb7ac6ecdb9ea935730aa34fa89602f3e52f
+Its original LICENSE.md, source and documentation are retained.
+
+Local adaptation records, if needed, are listed here rather than removing
+upstream copyright headers. Initial import: selected source copied unchanged.
+
+2026-10-18 ADI adaptation: source/zlp/controller.cpp resets stale correction
+state and latency during prepare, marks current parameters and detector settings
+for reapplication, and performs the initial control update before audio starts.
+This preserves correct phase-mode latency and refreshes rate-dependent dynamic
+caches when an existing processor is prepared again at a different sample rate.
+The independent regression test is Tests/DspTests.cpp::testReprepareLifecycle.
+
+2026-10-18 ADI adaptation: source/zlp/controller.hpp and controller.cpp add
+optional per-band continuous cut slopes, spectral-band exclusion, a spectral
+latency offset and an atomic regional-audition query. Spectral bands retain their
+parameters for regional audition while their native IIR and correction paths
+are disabled; toggling exclusion resets stale filter state. Legacy bands keep
+the upstream path when the slope override is disabled and spectral mode is off.
+
+The independently written Source/FractionalSlope.h generates continuous cut
+responses from analytic pole angles, a movable real zero and the attributed
+Ivantsov coefficient generators. Sub-first-order cuts use a bounded real
+pole/zero approximation. Coefficients are generated from parameters, never from
+binary-derived coefficient tables. Coefficient transitions are smoothed without
+mixing parallel audio paths. Fractional cuts currently remain minimum-phase
+even when other bands use FIR correction; they are excluded from that correction
+rather than applying an incorrect integer-order correction. Mathematical and
+processor integration checks are in Tests/FractionalSlopeTests.cpp and
+Tests/ExtendedDspTests.cpp.
+
+The main-cut Q convention is now normalized to Q=1 for the neutral Butterworth
+response. The controller maps that UI value to the upstream Q convention for
+ordinary low/high cuts, including their FIR correction response; detector Q is
+unchanged. The fractional generator uses Q=1 directly, including a continuous
+pole/zero resonance coupling between first and second order. PQ's default and
+logarithmic range center are now 1. Existing ADI-Q 0.1 cut parameter values retain
+their numeric value when loaded but use this revised 0.2 cut-Q interpretation.
+
+The cut-only branch of source/dsp/filter/filter_design/filter_design.hpp places
+resonance on the highest-Q pole pair instead of distributing it among every
+pair. Shelves and all-pass sections retain their original design. Non-neutral-Q
+detector cuts also use this revised resonance distribution, but their numeric
+Q convention is unchanged. The new fractional generator uses the same analytic
+pole-pair placement. Its generated real numerator zero preserves low-pass DC or
+high-pass Nyquist gain and the analytically specified corner gain; no stored
+coefficient tables are introduced.
+
+Fractional per-band bypass advances filter history and coefficient smoothing
+while preserving dry samples, preventing stale state on re-enable. The normal
+non-bypassed steady-state path retains its section-major processing loop.
+
+2026-10-18 ADI adaptation: dynamic_side_handler.hpp uses multiply-plus-add for
+per-sample gain interpolation when Highway's selected target has no native FMA.
+Native-FMA targets retain std::fma. This avoids a software fused-math call on the
+static SSE2 baseline without changing the envelope, sample rate of modulation,
+gain equations or exp2 conversion. Tests/ExtendedDspTests.cpp compares all three
+follower modes and float/double gain output against a fused mathematical
+reference, including detector audio, gain changes, peak/RMS detection, section
+counts and 44.1/48/96 kHz operation.
+
+2026-10-19 ADI adaptation: new iir_filter/coeff/dynamic_peak_coeff.hpp batches
+the attributed get2PeakWithCache equations with SIMD and shared denominator
+normalization, including exact unity gain. TDF and dynamic_base select it for
+double-precision, second-order peak bands; other paths retain their original
+processing. dynamic_side_handler uses Highway Exp2 on double envelopes with
+one follower update per sample and the original scalar float/tail fallback.
+Tests/ExtendedDspTests.cpp checks fused-reference gains, scalar-equation
+coefficients, rendered audio and warm bypass. There is no envelope decimation,
+new filter design or additional latency in these CPU adaptations.
+Paired stereo-state arithmetic uses a two-sample interleave for the same
+second-order peak path; mono processing and scalar tails retain their original
+realization.
+
+2026-10-19 ADI adaptation: new matched_cut_coeff.hpp constructs low-pass
+sections by rational interpolation of analytical squared magnitude in
+sin-squared frequency coordinates. DC, quarter-cutoff, half-cutoff, cutoff
+and Nyquist anchors determine the power polynomials; a minimum-phase spectral
+factor gives the runtime coefficients. Scaled pivoted elimination, positive
+power checks and the Jury stability inequalities reject nonphysical fits.
+Rejected fits initially retain the original Ivantsov low-pass generator. The existing
+SVF realization receives an algebraic conversion of the same coefficients.
+Double-angle identities reuse one sine evaluation for the analytical anchors;
+row normalization shares its reciprocal. This preserves the design equations
+while reducing coefficient-update work during parameter smoothing.
+The common path eliminates the numerator by scaled divided differences and
+solves the equivalent two-by-two system. It recovers the numerator using the
+first and Nyquist anchors to avoid low-frequency subtraction loss. A conservative
+determinant condition guard, or failed factorization/stability, retries the
+original scaled pivoted solve; automation still updates every smoothed sample.
+Tests/MatchedCutReference.h retains that mathematical reference solver, and
+the fractional tests compare acceptance, coefficients, complex response and
+audio across 15,360 rate/cutoff/Q/moving-zero combinations.
+Shared reciprocals remove repeated Q-squared and Nyquist-span divisions.
+filter_design.hpp directly generates the single second-order cut section with
+Q unchanged, avoiding the mathematically cancelling pole-pair angle and unused
+all-pass resonance calculations. Higher-order cuts and all-pass designs retain
+their existing equations. Tests compare direct/state-variable low-pass,
+high-pass and all-pass section designs against the prior equations for orders
+1, 2, 4, 8 and 16, including untouched output-span boundaries.
+This also applies to low-pass detector bands, including linked low-shelf
+detectors. Linked bell detectors use the unchanged band-pass generator.
+No stored measured coefficients, external audio or proprietary tables are used.
+General background on power-polynomial factorization is Martin Vicanek,
+Matched Second Order Digital Filters (2016), sections 4 and 5:
+https://vicanek.de/articles/BiquadFits.pdf
+
+Fractional low-pass pairs apply the same interpolation to their analytical
+moving-zero numerator. First-order sections, including their moving zeros,
+and high-pass sections keep their existing generators. Sub-first-order cuts use
+analytically generated first-order shelves, separated by 2.5 octaves and
+attenuated by slope times that spacing in decibels. High-pass shelf coverage
+extends down to 1 Hz, rounded up to pairs with at least four shelves; low-pass
+cuts retain four shelves. Each pair packs into one biquad and the total remains
+bounded by the existing eight-section capacity.
+Shelf pairing combines opposite ends of the frequency grid to reduce DC
+cancellation compared with pairing the lowest-frequency poles together.
+This finite-band shelf approximation has a finite stopband floor and is not
+an exact irrational fractional-power filter. Coefficient smoothing and bypass
+history continue unchanged. Tests/FractionalSlopeTests.cpp covers mathematical
+anchors, minimum phase, SVF/direct-form equivalence, endpoint behavior, stable
+fallbacks, automation and callback-size independence without external plugins.
+Power-anchor, packed-shelf and SVF equivalence checks include 44.1 through
+384 kHz. Boundary automation tests cross both matched-design rejection and
+shallow shelf-count changes; they assert stability, not exact external
+transition behavior.
+
+2026-10-19 follow-up: a rejected Nyquist-constrained low-pass fit can use a
+Hermite power interpolation instead, preserving exact DC curvature and the
+quarter-cutoff, half-cutoff and cutoff magnitude anchors. This fallback is
+limited to analytically monotonic prototypes; the resulting rational power
+derivative must also remain nonpositive throughout DC to Nyquist. Positive
+power, minimum-phase factorization and strict Jury stability checks still
+apply. Resonant prototypes, nonphysical Hermite fits and invalid inputs keep
+the original attributed generator. The accepted Nyquist-constrained path is
+unchanged. Direct and state-variable cuts, including fractional moving-zero
+pairs and low-pass detector bands, use the same bounded fallback. Tests check
+the independent curvature equation, analytical anchors, monotonicity, minimum
+phase and direct/SVF audio equivalence over 44.1 through 384 kHz. First-order
+and high-pass coefficient generators are unchanged in this follow-up.
+
+2026-10-19 ADI 0.2.2 adaptation: automated_cut_coeff.hpp evaluates the accepted
+second-order low-pass power-fit equations in paired double-precision SIMD
+lanes. The conditioning, positive-power and stability checks retain scalar
+fallback handling; no control values or updates are omitted. TDF gathers the
+original per-sample smoother sequence into bounded stack buffers, shares the
+existing paired-stereo coefficient-block processing with dynamic peaks, and
+uses fixed coefficients for the callback remainder only after smoothing has
+finished. Odd samples, mono/odd channel counts, float processing, other filter
+types/orders and unsupported designs retain appropriate scalar paths.
+Tests/CutAutomationTests.cpp compares coefficients and automated audio against
+the scalar equations through 384 kHz, including zero/odd/large callbacks,
+asymmetric channels, warm-state bypass and final smoother/coefficient state.
+
+2026-10-19 ADI 0.3.0 adaptation: the main-band Q parameter now uses a
+continuous 0.025 to 40 logarithmic range, symmetric around Q=1. The shared
+midpoint-range helper supports an unsnapped zero interval and bounds that
+continuous conversion at its endpoints. Other stepped ranges and sidechain
+Q remain unchanged. This deliberately changes existing host-normalized main
+Q automation above its midpoint. Physical saved Q values remain meaningful.
+The independently authored fractional-cut generator also accepts Q through
+40; its analytical design and processing equations are otherwise unchanged.
+
+2026-10-23 ADI 0.3.9 adaptation: main-band frequency no longer snaps to
+0.1 Hz, preserving exact musical-note conversion through float parameters,
+presets and host state. Its existing normalized range and midpoint remain
+unchanged; detector frequency retains its original step. The editor limits
+new main-band frequency edits to 10-30000 Hz without remapping host automation.
+
+2026-10-23 ADI 0.3.12 adaptation: global Bypass choice text is Off at zero
+and On at one. The parameter ID, index, version hint, default and processing
+polarity are unchanged.
+
+2026-10-23 ADI 0.3.13 adaptation: Gain Scale host value text and parameter
+label include percent units. Its ID, index, range, default, normalization
+and processing are unchanged.

@@ -1,0 +1,23 @@
+/build/
+/build-*/
+/.vs/
+/third_party/
+/CMakeUserPresets.json
+/FX/*/Release/
+/Instruments/*/Release/
+*.user
+*.suo
+*.pdb
+*.ilk
+*.obj
+*.lib
+*.exp
+__pycache__/
+*.py[cod]
+.DS_Store
+Thumbs.db
+
+/build-suite/
+
+# Local notes that are never published.
+/private/

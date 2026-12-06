@@ -1,0 +1,46 @@
+PFFFT source subset for ADI Still
+
+Upstream: https://github.com/marton78/pffft
+Commit: aa16fd3db58de4ba5dae8b0438440bb9da46b6fa
+Archive: https://codeload.github.com/marton78/pffft/zip/aa16fd3db58de4ba5dae8b0438440bb9da46b6fa
+Archive SHA256: 7EEAF70310A00DCA92044D39C74A53136FA14736DD11E9955DC9121D33937808
+
+Only the single-precision C implementation, common allocation helpers, public
+header, referenced SIMD headers and license notices are included. Upstream
+benchmarks, examples, build scripts, double-precision FFT and documentation are
+not included. The include directory applies only to the PFFFT target and
+RealFftPlan.cpp; it does not change JUCE compilation.
+
+Local modification: src/pffft_priv_impl.h checks both setup allocations. Failure
+of the setup malloc returns null; failure of aligned twiddle allocation frees
+the setup and returns null. RealFftPlan translates a null setup into
+std::bad_alloc after destroying any already-created setups. No arithmetic or
+successful-execution behavior is changed. Text newlines are normalized.
+
+RealFftPlan::shared() must be acquired outside the audio callback. It constructs
+all six immutable PFFFT_REAL setups for powers of two from 4096 to 131072.
+perform(buffer, size, inverse, workspace, scratch) requires separate workspace
+and scratch arrays, each with at least size floats and 16-byte alignment. They
+must not overlap each other or the complex input/output buffer. The caller owns
+these arrays; concurrent calls require separate arrays and input/output buffers.
+perform performs no allocation, locking or lazy setup. It returns false for
+invalid size, null pointers, identical workspace/scratch or misalignment.
+
+Forward input must be real. Inverse input must be Hermitian. The wrapper uses
+the positive half, preserves real DC/Nyquist endpoints, mirrors forward bins,
+and applies inverse 1/N scaling. It is not an arbitrary-complex FFT and is not
+bit-identical to the earlier radix-2 implementation. FftPlan.h remains an
+independent scalar/SSE2 reference implementation.
+
+The isolated Windows x64 experiment used MSVC 14.44.35207 with C++ flags
+/std:c++17 /EHsc /O2 /fp:precise and C flags
+/TC /std:c11 /O2 /fp:precise /DNDEBUG /DPFFFT_STATIC_DEFINE /D_USE_MATH_DEFINES.
+No /arch:AVX2, FMA or fast-math flags were used. FTZ/DAZ were enabled for tests
+and timings. The compiled library reported pffft_simd_size() == 4 and the SSE1
+backend. Production uses the selected CMake build configuration optimization
+flags plus /fp:precise on MSVC, or -ffp-contract=off on other compilers.
+
+Redistribution must preserve LICENSE.txt, the per-file notices and NOTICES.txt
+in source and reproduce applicable notices with binary distributions. Do not
+imply upstream endorsement. The upstream pin identifies the source only; the
+local allocation-safety modification is described above.

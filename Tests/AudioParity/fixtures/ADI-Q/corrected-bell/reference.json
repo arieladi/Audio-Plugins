@@ -1,0 +1,9 @@
+{
+  "platform": "Windows x64",
+  "vst3_sha256": "49383fb09dd4898bbb2a87d580c66d51ad68084a2878a30904f338d6003836da",
+  "clap_verified_sha256": "4846a5c32a0cc5f1ce91363f4d551b3571cd09f497d6cc30dd1ed1ed7f93a341",
+  "inputs": "Same archived processor states and stimuli as the original migration gate.",
+  "fresh": "VST3 state restore then host re-prepare.",
+  "active": "Same processor state restored after one processed silent block, tested in VST3 and CLAP.",
+  "first_frame": "State restored before the first audio callback, using an independent VST3 host. The bell reuses its identical fresh reference."
+}
