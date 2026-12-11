@@ -28,7 +28,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y gcc-13 g++-13 ninja-build libasound2-dev libfontconfig1-dev libfreetype6-dev libgl1-mesa-dev libx11-dev libxcomposite-dev libxcursor-dev libxext-dev libxinerama-dev libxrandr-dev libxrender-dev xauth xvfb
+          sudo apt-get install -y gcc-13 g++-13 ninja-build libasound2-dev libfontconfig1-dev libfreetype6-dev libgl1-mesa-dev libx11-dev libxcomposite-dev libxcursor-dev libxext-dev libxi-dev libxinerama-dev libxrandr-dev libxrender-dev xauth xvfb
           echo CC=gcc-13 >> "$GITHUB_ENV"
           echo CXX=g++-13 >> "$GITHUB_ENV"
       - name: Configure all plug-ins and tests
