@@ -323,7 +323,7 @@ ClipControl::ClipControl(ClipProcessor &p, int i) : processor(p), index(i)
         slider.setTooltip(d.name);
         slider.setDoubleClickReturnValue(true, d.initial);
         slider.setScrollWheelEnabled(true);
-        slider.setVelocityModeParameters(1, .05, 0.0, false);
+        slider.setVelocityModeParameters(1, 0, 0.0, false);
         const bool bandGain = (i >= bandInput && i < bandMix);
         slider.coarsePerPixel = (d.max - d.min) / (d.unit == "dB" ? (bandGain ? 606. : 500.) : 296.);
         slider.finePerPixel = d.unit == "dB" ? .00625 : d.unit == "%" ? .0125 : (d.max - d.min) / 16000.;

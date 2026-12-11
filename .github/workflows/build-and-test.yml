@@ -20,8 +20,8 @@ jobs:
           - os: macos-15
             generator: Ninja
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
       - name: Install Linux build dependencies
@@ -34,7 +34,19 @@ jobs:
       - name: Configure all plug-ins and tests
         run: cmake -S . -B build -G "${{ matrix.generator }}" -DCMAKE_BUILD_TYPE=MinSizeRel -DCMAKE_COMPILE_WARNING_AS_ERROR=ON -DADI_BUILD_C=ON -DBUILD_TESTING=ON
       - name: Build all plug-ins and tests
-        run: cmake --build build --config MinSizeRel --parallel 2
+        shell: bash
+        run: |
+          if cmake --build build --config MinSizeRel --parallel 2 2>&1 | tee "$RUNNER_TEMP/build.log"; then
+            exit 0
+          fi
+          # Surface the compiler's diagnostics in the job annotations as well as the log.
+          grep -Ei 'error|fatal|failed|undefined symbols|undefined reference' "$RUNNER_TEMP/build.log" |
+            tail -n 15 | while IFS= read -r line; do
+              line=${line//%/%25}
+              line=${line//$'\r'/%0D}
+              printf '::error::%s\n' "$line"
+            done || true
+          exit 1
       - name: Run all CTest suites on Linux
         if: runner.os == 'Linux'
         run: xvfb-run -a ctest --test-dir build -C MinSizeRel --output-on-failure --no-tests=error

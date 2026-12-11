@@ -194,7 +194,7 @@ Status Core::prepare(const Preparation &p, const Settings &settings) noexcept {
         candidate->accepted = settings;
         candidate->maximumBlockSize = p.maximumBlockSize;
         candidate->editableRate = !moving && p.editableFixedBands ? p.sampleRate : 0.;
-        if (candidate->editableRate || needsBlend || (moving && gainShape(settings.bands[0].shape)))
+        if (candidate->editableRate != 0. || needsBlend || (moving && gainShape(settings.bands[0].shape)))
             candidate->blendDry =
                 std::make_unique<float[]>(static_cast<std::size_t>(p.maximumBlockSize));
         for (std::size_t i = 0; i < settings.bands.size(); ++i) {
@@ -242,7 +242,7 @@ Status Core::prepare(const Preparation &p, const Settings &settings) noexcept {
 Status Core::retargetFixed(const Settings &settings) noexcept {
     if (!impl_)
         return Status::NotPrepared;
-    if (!impl_->editableRate)
+    if (impl_->editableRate == 0.)
         return Status::UnsupportedConfiguration;
     if (settings == impl_->accepted)
         return Status::Ok;
