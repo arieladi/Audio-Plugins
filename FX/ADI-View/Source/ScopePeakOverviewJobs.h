@@ -2,6 +2,7 @@
 #pragma once
 #include "ScopePeakOverview.h"
 #include "ScopeBandColours.h"
+#include "../Analysis/AtomicSharedPtr.h"
 #include <juce_core/juce_core.h>
 #include <atomic>
 #include <condition_variable>
@@ -111,9 +112,9 @@ private:
         bool partner{};
         Analysis mode;
         double rate{};
-        std::atomic<Colours> colours;
+        adiview::AtomicSharedPtr<const ScopeBandPaint> colours;
         std::atomic<bool> cancelled{};
-        std::atomic<Result> result;
+        adiview::AtomicSharedPtr<const ScopePeakOverview> result;
     };
     void discard(const std::shared_ptr<Job>& job) {
         if (job && std::none_of(slots.begin(),slots.end(),[&](const auto& slot){return slot.second==job;}))
