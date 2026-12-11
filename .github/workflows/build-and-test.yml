@@ -47,9 +47,20 @@ jobs:
               printf '::error::%s\n' "$line"
             done || true
           exit 1
-      - name: Run all CTest suites on Linux
-        if: runner.os == 'Linux'
-        run: xvfb-run -a ctest --test-dir build -C MinSizeRel --output-on-failure --no-tests=error
       - name: Run all CTest suites
-        if: runner.os != 'Linux'
-        run: ctest --test-dir build -C MinSizeRel --output-on-failure --no-tests=error
+        shell: bash
+        run: |
+          test_command=(ctest --test-dir build -C MinSizeRel --output-on-failure --no-tests=error)
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            test_command=(xvfb-run -a "${test_command[@]}")
+          fi
+          if "${test_command[@]}" 2>&1 | tee "$RUNNER_TEMP/tests.log"; then
+            exit 0
+          fi
+          grep -Ei 'fail|error|exception|timeout' "$RUNNER_TEMP/tests.log" |
+            tail -n 20 | while IFS= read -r line; do
+              line=${line//%/%25}
+              line=${line//$'\r'/%0D}
+              printf '::error::%s\n' "$line"
+            done || true
+          exit 1
