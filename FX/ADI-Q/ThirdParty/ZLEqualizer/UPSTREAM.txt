@@ -189,3 +189,7 @@ polarity are unchanged.
 2026-10-23 ADI 0.3.13 adaptation: Gain Scale host value text and parameter
 label include percent units. Its ID, index, range, default, normalization
 and processing are unchanged.
+
+2026-12-11 ADI adaptation: guard the Clang-only warning pragmas in
+source/dsp/vector/highway_import.hpp and apply the nonblocking attribute in
+source/dsp/lock/spin_lock.hpp only when the compiler supports it.

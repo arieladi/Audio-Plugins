@@ -30,13 +30,15 @@ public:
         factor = multiplier;
         channelCount = channels;
         maximumBlock = maximumFrames;
-        capacity = static_cast<std::size_t>(maximumFrames) * multiplier;
-        buffers[0].assign(capacity * channels, 0.0f);
-        buffers[1].assign(capacity * channels, 0.0f);
-        channelPointers.resize(static_cast<std::size_t>(channels));
+        const auto channelsToAllocate = static_cast<std::size_t>(channels);
+        const auto rateFactor = static_cast<std::size_t>(multiplier);
+        capacity = static_cast<std::size_t>(maximumFrames) * rateFactor;
+        buffers[0].assign(capacity * channelsToAllocate, 0.0f);
+        buffers[1].assign(capacity * channelsToAllocate, 0.0f);
+        channelPointers.resize(channelsToAllocate);
         stages.clear();
         latency = 0;
-        for (int stageFactor = 2; stageFactor <= multiplier; stageFactor *= 2)
+        for (std::size_t stageFactor = 2; stageFactor <= rateFactor; stageFactor *= 2)
         {
             const auto rate = static_cast<float>(sampleRate);
             const auto width = stageFactor == 2 ? static_cast<double>(std::max((rate - 2.0f * cutoff) / rate, 0.09f)) : 0.5;
@@ -47,7 +49,7 @@ public:
             for (std::size_t index = 1; index < stage.primary.size(); index += 2)
                 stage.phase.push_back(2.0f * stage.primary[index]);
             normalise(stage.phase);
-            stage.channels.resize(static_cast<std::size_t>(channels));
+            stage.channels.resize(channelsToAllocate);
             for (auto& channel : stage.channels)
             {
                 channel.up.prepare(stage.phase.size() + 2);

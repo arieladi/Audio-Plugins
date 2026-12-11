@@ -376,7 +376,7 @@ void ClipControl::begin()
     previous = processor.values()[index];
     companion = -1;
     auto v = processor.values();
-    if (v[link] > .5f && (index == input || index == output))
+    if (v[adiclip::link] > .5f && (index == input || index == output))
         companion = index == input ? output : input;
     for (int b = 0; b < 4; ++b)
         if (v[bandLink + b] > .5f && (index == bandInput + b || index == bandOutput + b))
@@ -742,7 +742,7 @@ void ClipEditor::resized()
     controls[mode]->setBounds(master.getRight() - 165, masterY, 165, knobsHeight);
     for (int k = 0; k < 5; ++k)
     {
-        const int flags[] = {link, guard, bypass, delta, multi};
+        const int flags[] = {adiclip::link, guard, bypass, delta, multi};
         controls[flags[k]]->setBounds(master.getX() + k * master.getWidth() / 5,
                                       master.getBottom() - flagsHeight, master.getWidth() / 5, flagsHeight);
     }

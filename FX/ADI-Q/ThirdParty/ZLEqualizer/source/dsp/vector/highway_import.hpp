@@ -17,8 +17,10 @@
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wfloat-equal"
 #pragma GCC diagnostic ignored "-Wshadow"
+#if defined(__clang__)
 #pragma GCC diagnostic ignored "-Wgnu-zero-variadic-macro-arguments"
 #pragma GCC diagnostic ignored "-Wshadow-field-in-constructor"
+#endif
 #endif
 #include <hwy/highway.h>
 #include <hwy/aligned_allocator.h>

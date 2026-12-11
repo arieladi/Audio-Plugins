@@ -37,7 +37,7 @@ if(ADI_BUILD_DS)
     add_subdirectory("FX/ADI-DS")
 endif()
 
-option(ADI_BUILD_C "Build ADI-C" OFF)
+option(ADI_BUILD_C "Build ADI-C" ON)
 if(ADI_BUILD_C)
     add_subdirectory("FX/ADI-C")
 endif()

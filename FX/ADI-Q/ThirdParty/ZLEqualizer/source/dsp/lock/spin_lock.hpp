@@ -79,14 +79,22 @@ namespace zldsp::lock {
          * try to acquire the lock
          * @return true if the locked is acquired
          */
-        bool try_lock() noexcept [[clang::nonblocking]] {
+        bool try_lock() noexcept
+#if __has_cpp_attribute(clang::nonblocking)
+            [[clang::nonblocking]]
+#endif
+        {
             return !flag.test_and_set(std::memory_order_acquire);
         }
 
         /**
          * release the lock
          */
-        void unlock() noexcept [[clang::nonblocking]] {
+        void unlock() noexcept
+#if __has_cpp_attribute(clang::nonblocking)
+            [[clang::nonblocking]]
+#endif
+        {
             flag.clear(std::memory_order_release);
         }
     };

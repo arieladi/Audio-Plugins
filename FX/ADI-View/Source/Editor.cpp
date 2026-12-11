@@ -2329,10 +2329,11 @@ void ViewEditor::confirmScreenChange(int index,bool reset)
     const auto source=current.getChild(index);
     if (captured!=version || !source.isValid()) return;
     const auto name=source["name"].toString();
-    juce::AlertWindow::showOkCancelBox(juce::MessageBoxIconType::QuestionIcon,
-        reset?"Reset screen":"Delete screen",reset ? "Restore the original layout of "+name+"?" : "Delete "+name+"?",
-        reset?"Restore":"Delete","Cancel",this,
-        juce::ModalCallbackFunction::create([self=juce::Component::SafePointer(this),index,captured,reset](int answer)
+    juce::AlertWindow::showAsync(juce::MessageBoxOptions{}.withIconType(juce::MessageBoxIconType::QuestionIcon)
+        .withTitle(reset?"Reset screen":"Delete screen")
+        .withMessage(reset ? "Restore the original layout of "+name+"?" : "Delete "+name+"?")
+        .withButton(reset?"Restore":"Delete",1).withButton("Cancel",0).withAssociatedComponent(this),
+        [self=juce::Component::SafePointer(this),index,captured,reset](int answer)
     {
         if (!self || !answer || self->p.settingsVersion.load()!=captured) return;
         self->change([&](auto& state)
@@ -2340,7 +2341,7 @@ void ViewEditor::confirmScreenChange(int index,bool reset)
             if (reset) resetScreen(state.getChild(index));
             else removeScreen(state,index);
         });
-    }));
+    });
 }
 
 void ViewEditor::showLayoutMenu()
@@ -2381,9 +2382,10 @@ void ViewEditor::showLayoutMenu()
         });
         else if (choice==5)
         {
-            juce::AlertWindow::showOkCancelBox(juce::MessageBoxIconType::QuestionIcon,"Restore screens",
-                "Replace this layout with the five ready-made screens?","Restore","Cancel",self.getComponent(),
-                juce::ModalCallbackFunction::create([self](int result)
+            juce::AlertWindow::showAsync(juce::MessageBoxOptions{}.withIconType(juce::MessageBoxIconType::QuestionIcon)
+                .withTitle("Restore screens").withMessage("Replace this layout with the five ready-made screens?")
+                .withButton("Restore",1).withButton("Cancel",0).withAssociatedComponent(self.getComponent()),
+                [self](int result)
             {
                 if (self && result) self->change([](auto& s)
                 {
@@ -2391,7 +2393,7 @@ void ViewEditor::showLayoutMenu()
                     s.removeAllChildren(nullptr); for (auto child:fresh) s.appendChild(child.createCopy(),nullptr);
                     s.setProperty("active",0,nullptr);
                 });
-            }));
+            });
         }
         else if (choice==6)
         {

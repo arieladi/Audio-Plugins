@@ -19,7 +19,13 @@ bool audioCall = false;
 int failAfter = -1;
 std::size_t allocations = 0, deallocations = 0;
 } // namespace
-void *operator new(std::size_t bytes) {
+// Keep GCC from inlining the replacement allocator into its mismatch analysis.
+#if defined(__GNUC__) && !defined(__clang__)
+#define ADI_TEST_NOINLINE __attribute__((noinline))
+#else
+#define ADI_TEST_NOINLINE
+#endif
+ADI_TEST_NOINLINE void *operator new(std::size_t bytes) {
     if (audioCall)
         ++allocations;
     if (failAfter == 0)
@@ -30,15 +36,16 @@ void *operator new(std::size_t bytes) {
         return p;
     throw std::bad_alloc();
 }
-void *operator new[](std::size_t bytes) { return ::operator new(bytes); }
-void operator delete(void *p) noexcept {
+ADI_TEST_NOINLINE void *operator new[](std::size_t bytes) { return ::operator new(bytes); }
+ADI_TEST_NOINLINE void operator delete(void *p) noexcept {
     if (audioCall && p)
         ++deallocations;
     std::free(p);
 }
-void operator delete[](void *p) noexcept { ::operator delete(p); }
-void operator delete(void *p, std::size_t) noexcept { ::operator delete(p); }
-void operator delete[](void *p, std::size_t) noexcept { ::operator delete(p); }
+ADI_TEST_NOINLINE void operator delete[](void *p) noexcept { ::operator delete(p); }
+ADI_TEST_NOINLINE void operator delete(void *p, std::size_t) noexcept { ::operator delete(p); }
+ADI_TEST_NOINLINE void operator delete[](void *p, std::size_t) noexcept { ::operator delete(p); }
+#undef ADI_TEST_NOINLINE
 
 namespace {
 namespace g = adi::mix::gate;

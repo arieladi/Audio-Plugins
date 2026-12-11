@@ -471,7 +471,7 @@ void testTimedWheel()
     wheel.deltaY = 120.0f / 512.0f;
     const auto normalized = [](float quality) { return 0.5f + std::log(quality) / (2.0f * std::log(40.0f)); };
     auto before = normalized(fixture.get("q"));
-    for (const auto sample : { std::pair<juce::int64, float>{ 1000, 0.004f }, { 1050, 0.04f }, { 1055, 0.2f }, { 2055, 0.004f } })
+    for (const auto& sample : { std::pair<juce::int64, float>{ 1000, 0.004f }, { 1050, 0.04f }, { 1055, 0.2f }, { 2055, 0.004f } })
     {
         fixture.graph->mouseWheelMove(mouseEvent(*fixture.graph, position, position, 0, false, sample.first), wheel);
         const auto after = normalized(fixture.get("q"));

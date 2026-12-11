@@ -111,15 +111,16 @@ private:
     template<bool inverse>
     void transformStage(Channel& channel, std::size_t stage) noexcept {
         using Stage = void (Transform::*)(const Samples&, Samples&) const noexcept;
-        static constexpr std::array<Stage, stages> forward{
+        // GCC must emit the member template definitions addressed by these tables.
+        static const std::array<Stage, stages> forward{
             &Transform::template runForwardStage<2>, &Transform::template runForwardStage<4>, &Transform::template runForwardStage<8>,
             &Transform::template runForwardStage<16>, &Transform::template runForwardStage<32>, &Transform::template runForwardStage<64>,
             &Transform::template runForwardStage<128>, &Transform::template runForwardStage<256>};
-        static constexpr std::array<Stage, stages> backward{
+        static const std::array<Stage, stages> backward{
             &Transform::template runInverseStage<256>, &Transform::template runInverseStage<128>, &Transform::template runInverseStage<64>,
             &Transform::template runInverseStage<32>, &Transform::template runInverseStage<16>, &Transform::template runInverseStage<8>,
             &Transform::template runInverseStage<4>, &Transform::template runInverseStage<2>};
-        static constexpr const auto& operations = inverse ? backward : forward;
+        const auto& operations = inverse ? backward : forward;
         const auto bank = stage & 1;
         (transform.*operations[stage])(channel.scratch[bank], channel.scratch[bank ^ 1]);
         if constexpr (measureWork) {

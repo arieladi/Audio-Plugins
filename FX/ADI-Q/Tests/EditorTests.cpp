@@ -81,7 +81,7 @@ void testOutputInteractionMath()
         { 0.0, 1.0 }, { 2.0, 1.0 }, { 3.0, 2.0 }, { 6.0, 2.0 },
         { 9.0, 3.0 }, { 12.0, 3.0 }, { 24.0, 4.5 }
     }};
-    for (const auto [level, factor] : bands)
+    for (const auto& [level, factor] : bands)
         for (const double sign : { -1.0, 1.0 })
         {
             const adiq::OutputWheelAcceleration wheel;
@@ -232,7 +232,7 @@ void testOutputInteractionMath()
         { 35.00, 0.217 }
     }};
     double notchMaximumError = 0.0, notchSquaredError = 0.0;
-    for (const auto [level, measured] : measuredNotches)
+    for (const auto& [level, measured] : measuredNotches)
     {
         const adiq::OutputWheelAcceleration wheel;
         const auto error = wheel.change(level, 1.0f, 500.0, false) - measured;

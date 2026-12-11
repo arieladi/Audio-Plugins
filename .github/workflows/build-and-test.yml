@@ -1,0 +1,43 @@
+name: Build and test plug-ins
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    name: ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            generator: Ninja
+          - os: windows-2022
+            generator: Visual Studio 17 2022
+          - os: macos-15
+            generator: Ninja
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install Linux build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc-13 g++-13 ninja-build libasound2-dev libfontconfig1-dev libfreetype6-dev libgl1-mesa-dev libx11-dev libxcomposite-dev libxcursor-dev libxext-dev libxinerama-dev libxrandr-dev libxrender-dev xauth xvfb
+          echo CC=gcc-13 >> "$GITHUB_ENV"
+          echo CXX=g++-13 >> "$GITHUB_ENV"
+      - name: Configure all plug-ins and tests
+        run: cmake -S . -B build -G "${{ matrix.generator }}" -DCMAKE_BUILD_TYPE=MinSizeRel -DCMAKE_COMPILE_WARNING_AS_ERROR=ON -DADI_BUILD_C=ON -DBUILD_TESTING=ON
+      - name: Build all plug-ins and tests
+        run: cmake --build build --config MinSizeRel --parallel 2
+      - name: Run all CTest suites on Linux
+        if: runner.os == 'Linux'
+        run: xvfb-run -a ctest --test-dir build -C MinSizeRel --output-on-failure --no-tests=error
+      - name: Run all CTest suites
+        if: runner.os != 'Linux'
+        run: ctest --test-dir build -C MinSizeRel --output-on-failure --no-tests=error

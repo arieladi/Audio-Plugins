@@ -416,7 +416,12 @@ private:
     }
 
     template<bool Linear>
-    __declspec(noinline) static void processUnpairedStereo(AdaptiveEnvelope& left, AdaptiveEnvelope& right,
+#if defined(_MSC_VER)
+    __declspec(noinline)
+#elif defined(__GNUC__)
+    __attribute__((noinline))
+#endif
+    static void processUnpairedStereo(AdaptiveEnvelope& left, AdaptiveEnvelope& right,
         std::size_t frames, const std::array<StereoBlockView, 7>& views, float* output) noexcept
     {
         auto state = _mm_set_pd(right.value, left.value);
