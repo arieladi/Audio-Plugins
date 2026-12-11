@@ -24,16 +24,15 @@ if(MSVC)
     target_compile_options(ADIC PRIVATE /fp:precise /utf-8)
 endif()
 
-# The signed detector pair must round each Direct Form I operation in the
-# same order as the matched-filter component, even on FMA-capable targets.
+# Preserve IEEE-754 rounding order across ADI-C DSP, parameter ranges and
+# tests on FMA-capable targets (matching MSVC /fp:precise and adi_mix_*).
 if(CMAKE_CXX_COMPILER_ID MATCHES "^(GNU|Clang|AppleClang)$")
     if(MSVC)
-        set(detector_fp_option /clang:-ffp-contract=off)
+        set(adic_fp_option /clang:-ffp-contract=off)
     else()
-        set(detector_fp_option -ffp-contract=off)
+        set(adic_fp_option -ffp-contract=off)
     endif()
-    set_property(SOURCE Source/Engines/ModulatedEnvelope.cpp tests/ModulatedEnvelopeTests.cpp
-                 APPEND PROPERTY COMPILE_OPTIONS ${detector_fp_option})
+    target_compile_options(ADIC PRIVATE ${adic_fp_option})
 endif()
 
 if(BUILD_TESTING)
@@ -123,5 +122,13 @@ if(BUILD_TESTING)
         endif()
         add_test(NAME ADIC_${component}_tests COMMAND ADIC_${component}_tests)
     endforeach()
+    if(DEFINED adic_fp_option)
+        foreach(test_target IN ITEMS ADICQualityTests ADICVariableHoldTests ADICLookaheadTests
+                ADICLegacyEnvelopeTests ADICCharacterTests ADICTubeCharacterTests ADICThreeBandTests
+                ADICUpwardTests ADICFeedbackFilterTests ADICModulatedEnvelopeTests ADICParameterTests
+                ADIC_compressor_tests ADIC_filters_tests ADIC_key_eq_tests ADIC_clean_key_tests)
+            target_compile_options(${test_target} PRIVATE ${adic_fp_option})
+        endforeach()
+    endif()
     adi_add_opto_gain_tests()
 endif()

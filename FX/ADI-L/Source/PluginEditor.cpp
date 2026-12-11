@@ -331,7 +331,7 @@ class ADILAudioProcessorEditor::Control final : public juce::Component
         {
             endWheel();
             if (event.mods.isPopupMenu()) { if (context) context(); }
-            else if (event.mods.isCtrlDown()) { if (reset) reset(); }
+            else if (event.mods.isCommandDown()) { if (reset) reset(); }
             else
             {
                 lastDrag = event.position;
@@ -357,7 +357,7 @@ class ADILAudioProcessorEditor::Control final : public juce::Component
         }
         void mouseDoubleClick(const juce::MouseEvent& event) override
         {
-            if (event.mods.isPopupMenu() || event.mods.isCtrlDown()) return;
+            if (event.mods.isPopupMenu() || event.mods.isCommandDown()) return;
             mouseUp(event);
             showTextBox();
         }

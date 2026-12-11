@@ -745,6 +745,8 @@ void completeRequestRefusal() {
           "request retained capacity restarts without allocation");
     auto doubles = signal<double>();
     double *d[]{doubles[0].data(), doubles[1].data()};
+    p[0] = x[0].data();
+    p[1] = x[1].data();
     check(a.processRequest(14, d, nullptr, 0, s) == g::Status::Ok &&
               a.processRequest(14, p, nullptr, 0, s) == g::Status::InvalidBlock,
           "request precision is fixed until reset");

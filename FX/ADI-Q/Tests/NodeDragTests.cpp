@@ -256,7 +256,7 @@ void testMixedSelection(Fixture& fixture)
     const auto bellBefore = fixture.values(1);
     const auto cutPoint = fixture.node();
     fixture.click(fixture.node(1));
-    fixture.click(cutPoint, juce::ModifierKeys::ctrlModifier);
+    fixture.click(cutPoint, juce::ModifierKeys::commandModifier);
     const auto startingRange = fixture.editor->getDisplayRange();
     fixture.drag(cutPoint, { 80, -40 });
     const auto cutAfter = fixture.values();
@@ -341,7 +341,7 @@ void testControlDrag(Fixture& fixture)
                 fixture.configure(shape, 0, 1000, gain);
                 const auto before = fixture.values();
                 const float scale = fine ? 0.1f : 1.0f;
-                const int modifiers = juce::ModifierKeys::ctrlModifier
+                const int modifiers = juce::ModifierKeys::commandModifier
                     | (fine ? juce::ModifierKeys::shiftModifier : 0);
                 fixture.drag(fixture.node(), { 72, -24 }, modifiers);
                 const auto after = fixture.values();
@@ -368,7 +368,7 @@ void testContinuousLowQuality(Fixture& fixture)
     fixture.set("q", 0.02753f);
     requireQuality(fixture.get("q"), 0.02753f, "The main Q parameter must not snap low values to thousandths");
     const auto before = fixture.values();
-    fixture.drag(fixture.node(), { 0, -5 }, juce::ModifierKeys::ctrlModifier | juce::ModifierKeys::shiftModifier);
+    fixture.drag(fixture.node(), { 0, -5 }, juce::ModifierKeys::commandModifier | juce::ModifierKeys::shiftModifier);
     const auto after = fixture.values();
     requireQuality(after.quality, expectedQuality(before.quality, 0.0025f),
         "Fine Q movement must retain continuous precision close to the minimum");
@@ -386,10 +386,10 @@ void testGroupedBellMovement(Fixture& fixture)
         fixture.configure(0, 1, 400, -3);
         fixture.set("q", 2, 1);
         fixture.click(fixture.node(1));
-        fixture.click(fixture.node(), juce::ModifierKeys::ctrlModifier);
+        fixture.click(fixture.node(), juce::ModifierKeys::commandModifier);
         const auto firstBefore = fixture.values();
         const auto secondBefore = fixture.values(1);
-        fixture.drag(fixture.node(), { 50, -20 }, juce::ModifierKeys::ctrlModifier);
+        fixture.drag(fixture.node(), { 50, -20 }, juce::ModifierKeys::commandModifier);
         const float qualityDelta = (anchorGain >= 0.0f ? -1.0f : 1.0f) * 0.1f;
         requireQuality(fixture.get("q"), expectedQuality(firstBefore.quality, qualityDelta),
             "Grouped Ctrl Q movement must use the selected anchor gain sign");
@@ -428,7 +428,7 @@ void testLargestSelectedGainAnchor(Fixture& fixture)
             fixture.configure(0, 0, 1000, 6);
             fixture.configure(0, 1, 200, -11);
             fixture.click(fixture.node());
-            fixture.click(fixture.node(1), juce::ModifierKeys::ctrlModifier);
+            fixture.click(fixture.node(1), juce::ModifierKeys::commandModifier);
             const auto firstBefore = fixture.values();
             const auto secondBefore = fixture.values(1);
             const auto plot = fixture.graph->getLocalBounds().toFloat().reduced(30, 14).withTrimmedBottom(26);
@@ -451,7 +451,7 @@ void testPlainClickSelection(Fixture& fixture)
     fixture.configure(0, 0, 1000, 6);
     fixture.configure(0, 1, 200, -11);
     fixture.click(fixture.node());
-    fixture.click(fixture.node(1), juce::ModifierKeys::ctrlModifier);
+    fixture.click(fixture.node(1), juce::ModifierKeys::commandModifier);
     const auto firstBefore = fixture.values();
     const auto secondBefore = fixture.values(1);
     const auto start = fixture.node();
@@ -466,8 +466,8 @@ void testPlainClickSelection(Fixture& fixture)
     require(fixture.processor->history.undo() && fixture.values() == firstBefore && fixture.values(1) == secondBefore,
         "A drag after collapsing selection must undo only the selected band's edits");
 
-    fixture.click(fixture.node(1), juce::ModifierKeys::ctrlModifier);
-    fixture.click(fixture.node(1), juce::ModifierKeys::ctrlModifier);
+    fixture.click(fixture.node(1), juce::ModifierKeys::commandModifier);
+    fixture.click(fixture.node(1), juce::ModifierKeys::commandModifier);
     fixture.drag(fixture.node(), { 30, -20 });
     require(fixture.values() != firstBefore && fixture.values(1) == secondBefore,
         "Ctrl-click must still toggle a member out rather than collapsing selection to it");
@@ -488,7 +488,7 @@ void testQualityClampReversal(Fixture& fixture)
         const auto start = fixture.node();
         const auto clampedPosition = start + juce::Point<float>(0, direction * 10000.0f);
         const auto reversedPosition = clampedPosition - juce::Point<float>(0, direction * 2.0f);
-        const int modifiers = juce::ModifierKeys::ctrlModifier;
+        const int modifiers = juce::ModifierKeys::commandModifier;
         fixture.graph->mouseDown(mouseEvent(*fixture.graph, start, start, modifiers));
         fixture.graph->mouseDrag(mouseEvent(*fixture.graph, clampedPosition, start, modifiers, true));
         const float limit = direction > 0.0f ? 40.0f : 0.025f;
@@ -573,7 +573,7 @@ void testSlopeQualityGate(Fixture& fixture)
                 fixture.set("slope", slope);
                 fixture.set("q", 0.5f);
                 const auto before = fixture.values();
-                fixture.drag(fixture.node(), { 60, -40 }, direct ? juce::ModifierKeys::ctrlModifier : 0);
+                fixture.drag(fixture.node(), { 60, -40 }, direct ? juce::ModifierKeys::commandModifier : 0);
                 require(fixture.get("freq") > before.frequency, "Every cut slope must retain horizontal node movement");
                 requireQuality(fixture.get("q"), slope > 6.0f ? expectedQuality(before.quality, qualityDelta) : before.quality,
                     "Cut Q dragging must activate only above the one-pole slope, including fractional slopes");

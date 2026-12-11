@@ -304,14 +304,14 @@ void testMeasuredWheelPaths()
     require(std::abs(fixture.get("q") - std::pow(40.0f, -0.008f)) < 0.0001f,
         "First bell wheel notch must reduce Q to approximately 0.971");
     fixture.set("q", 1);
-    send(juce::ModifierKeys::ctrlModifier, 1500);
+    send(juce::ModifierKeys::commandModifier, 1500);
     require(std::abs(fixture.get("gain") - 6.024f) < 0.002f, "First gain wheel notch must add 0.024 dB");
-    send(juce::ModifierKeys::ctrlModifier, 1700);
+    send(juce::ModifierKeys::commandModifier, 1700);
     require(std::abs(fixture.get("gain") - 6.084f) < 0.002f, "Gain wheel at 200 ms must add 0.06 dB");
     send(juce::ModifierKeys::altModifier, 1900);
     require(std::abs(fixture.get("target_gain") - 6.06f) < 0.002f && fixture.get("dynamic_on") == 0,
         "Range wheel must add 0.06 dB without enabling dynamics");
-    send(juce::ModifierKeys::ctrlModifier | juce::ModifierKeys::shiftModifier, 2400);
+    send(juce::ModifierKeys::commandModifier | juce::ModifierKeys::shiftModifier, 2400);
     require(std::abs(fixture.get("gain") - 6.084f) < 0.0001f,
         "Shift plus Ctrl wheel must leave gain unchanged");
     const auto before = fixture.values();
@@ -377,8 +377,8 @@ void testMeasuredWheelPaths()
     auto* knobTarget = fixture.editor->getComponentAt(knobPoint);
     require(knobTarget != nullptr && (knobTarget == frequencyControl || frequencyControl->isParentOf(knobTarget)),
         "The node overlay must not steal initial clicks on floating knob controls");
-    overlay->mouseDown(mouseEvent(*overlay, unselectedNode, unselectedNode, juce::ModifierKeys::ctrlModifier));
-    overlay->mouseUp(mouseEvent(*overlay, unselectedNode, unselectedNode, juce::ModifierKeys::ctrlModifier));
+    overlay->mouseDown(mouseEvent(*overlay, unselectedNode, unselectedNode, juce::ModifierKeys::commandModifier));
+    overlay->mouseUp(mouseEvent(*overlay, unselectedNode, unselectedNode, juce::ModifierKeys::commandModifier));
     overlay->mouseDown(mouseEvent(*overlay, unselectedNode, unselectedNode));
     const auto destination = unselectedNode + juce::Point<float>(0, -30);
     overlay->mouseDrag(mouseEvent(*overlay, destination, unselectedNode, 0, true));
@@ -772,7 +772,7 @@ void testShortcutClicks(Fixture& fixture)
 
     fixture.configure(0);
     start = fixture.node();
-    const int shapeModifiers = juce::ModifierKeys::ctrlModifier | juce::ModifierKeys::altModifier;
+    const int shapeModifiers = juce::ModifierKeys::commandModifier | juce::ModifierKeys::altModifier;
     fixture.down(start, shapeModifiers);
     fixture.graph->mouseUp(mouseEvent(*fixture.graph, start, start, shapeModifiers));
     require(fixture.get("filter_type") == 1 && fixture.values() == before,
@@ -806,16 +806,16 @@ void runADIQGestureStateTests()
     testReturnToOrigin(fixture);
     testModifierTransition(fixture, control, 0, juce::ModifierKeys::shiftModifier);
     testModifierTransition(fixture, control, juce::ModifierKeys::shiftModifier, 0);
-    testModifierTransition(fixture, control, 0, juce::ModifierKeys::ctrlModifier);
-    testModifierTransition(fixture, control, juce::ModifierKeys::ctrlModifier, 0);
+    testModifierTransition(fixture, control, 0, juce::ModifierKeys::commandModifier);
+    testModifierTransition(fixture, control, juce::ModifierKeys::commandModifier, 0);
     testMovingModifierTransition(fixture, control, 0, juce::ModifierKeys::shiftModifier);
     testMovingModifierTransition(fixture, control, juce::ModifierKeys::shiftModifier, 0);
-    testMovingModifierTransition(fixture, control, 0, juce::ModifierKeys::ctrlModifier);
-    testMovingModifierTransition(fixture, control, juce::ModifierKeys::ctrlModifier, 0);
+    testMovingModifierTransition(fixture, control, 0, juce::ModifierKeys::commandModifier);
+    testMovingModifierTransition(fixture, control, juce::ModifierKeys::commandModifier, 0);
     testMovingModifierTransition(fixture, control, 0,
-        juce::ModifierKeys::ctrlModifier | juce::ModifierKeys::shiftModifier);
+        juce::ModifierKeys::commandModifier | juce::ModifierKeys::shiftModifier);
     testMovingModifierTransition(fixture, control,
-        juce::ModifierKeys::ctrlModifier | juce::ModifierKeys::shiftModifier, 0);
+        juce::ModifierKeys::commandModifier | juce::ModifierKeys::shiftModifier, 0);
     testAccumulatedAxisLock(fixture, control);
     testWheelDuringDrag(fixture, control);
     testWheelThenRelease(fixture);

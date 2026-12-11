@@ -200,7 +200,7 @@ void testCardHistoryDuringUnchangedInteractions()
 {
     CardFixture fixture;
     fixture.add(2200.0f, 2.0f);
-    fixture.select(0, juce::ModifierKeys::ctrlModifier);
+    fixture.select(0, juce::ModifierKeys::commandModifier);
     const auto secondNode = fixture.point(fixture.value("freq", 1), fixture.value("gain", 1));
     fixture.graph->mouseMove(cardMouseEvent(*fixture.graph, secondNode, secondNode));
     fixture.processor->history.clear();
@@ -276,7 +276,7 @@ void testCardDraftHistoryCommands()
                 fixture.editor->setVisible(true);
                 requireCard(fixture.editor->getPeer() == nullptr, "History routing checks must remain peerless");
                 fixture.add(2200.0f, -2.0f);
-                if (grouped) fixture.select(0, juce::ModifierKeys::ctrlModifier);
+                if (grouped) fixture.select(0, juce::ModifierKeys::commandModifier);
                 const auto secondNode = fixture.point(fixture.value("freq", 1), fixture.value("gain", 1));
                 fixture.graph->mouseMove(cardMouseEvent(*fixture.graph, secondNode, secondNode));
                 auto* output = fixture.processor->parameters.getParameter("total_output_gain");
@@ -321,7 +321,7 @@ void testCardDraftHistoryCommands()
                 }
                 else
                 {
-                    const auto modifiers = juce::ModifierKeys::ctrlModifier
+                    const auto modifiers = juce::ModifierKeys::commandModifier
                         | (command == Command::shiftRedoKey ? juce::ModifierKeys::shiftModifier : 0);
                     requireCard(entry->keyPressed(juce::KeyPress(command == Command::redoKey ? 'y' : 'z', modifiers, 0)),
                         "Card text must intercept a history shortcut before local text undo handles it");
@@ -335,8 +335,8 @@ void testCardDraftHistoryCommands()
                 entry->keyPressed(juce::KeyPress(juce::KeyPress::returnKey));
                 entry->keyPressed(juce::KeyPress(juce::KeyPress::tabKey));
                 entry->keyPressed(juce::KeyPress(juce::KeyPress::tabKey, juce::ModifierKeys::shiftModifier, 0));
-                entry->keyPressed(juce::KeyPress('z', juce::ModifierKeys::ctrlModifier, 0));
-                entry->keyPressed(juce::KeyPress('y', juce::ModifierKeys::ctrlModifier, 0));
+                entry->keyPressed(juce::KeyPress('z', juce::ModifierKeys::commandModifier, 0));
+                entry->keyPressed(juce::KeyPress('y', juce::ModifierKeys::commandModifier, 0));
                 requireCard(!entry->isVisible(), "Callbacks to a cancelled entry must not reopen it or navigate history again");
                 auto* card = entry->getParentComponent();
                 requireCard(card->keyPressed(juce::KeyPress(juce::KeyPress::returnKey)),
@@ -512,7 +512,7 @@ void testCardSelectionDragAndButtons()
 {
     CardFixture fixture;
     fixture.add(3000.0f, -3.0f);
-    fixture.select(0, juce::ModifierKeys::ctrlModifier);
+    fixture.select(0, juce::ModifierKeys::commandModifier);
     fixture.open("Info frequency");
     fixture.enter("2k");
     requireCard(std::abs(fixture.value("freq", 0) - 2000.0f) < 0.01f
@@ -648,7 +648,7 @@ void testCardRejectedEntryCorrection()
     }
     CardFixture fixture;
     fixture.add(3000.0f, -3.0f);
-    fixture.select(0, juce::ModifierKeys::ctrlModifier);
+    fixture.select(0, juce::ModifierKeys::commandModifier);
     fixture.processor->history.clear();
     CardGestureListener first(fixture.parameter("freq", 0));
     CardGestureListener second(fixture.parameter("freq", 1));
@@ -1029,7 +1029,7 @@ void testCardWheelNoOpAndGroupedSelection()
 {
     CardFixture fixture;
     fixture.add(3000.0f, -3.0f);
-    fixture.select(0, juce::ModifierKeys::ctrlModifier);
+    fixture.select(0, juce::ModifierKeys::commandModifier);
     fixture.processor->history.clear();
     CardGestureListener first(fixture.parameter("gain", 0));
     CardGestureListener second(fixture.parameter("gain", 1));

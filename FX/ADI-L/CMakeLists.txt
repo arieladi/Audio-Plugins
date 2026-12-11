@@ -7,6 +7,8 @@ endif()
 
 if(MSVC AND CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
     add_compile_options(/clang:-ffp-model=precise /clang:-ffp-contract=off)
+elseif(CMAKE_CXX_COMPILER_ID MATCHES "^(GNU|Clang|AppleClang)$")
+    add_compile_options(-ffp-contract=off)
 endif()
 add_library(ADILMultirateDispatch STATIC Source/Dsp/MultirateDispatch.cpp)
 set_target_properties(ADILMultirateDispatch PROPERTIES POSITION_INDEPENDENT_CODE ON)
