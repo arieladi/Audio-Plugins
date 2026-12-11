@@ -198,7 +198,8 @@ private:
         std::uint64_t revision = 0;
     };
 
-    void evaluate(int bankIndex, std::array<float, hop>& output, const std::array<float, transformLength>& recent) noexcept
+    void evaluate(int bankIndex, std::array<float, hop>& output,
+                  [[maybe_unused]] const std::array<float, transformLength>& recent) noexcept
     {
         if (bankIndex < 0)
         {
