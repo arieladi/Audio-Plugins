@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #pragma once
+#include "AtomicSharedPtr.h"
 #include "ScopeChannel.h"
 #include "FrozenPhrase.h"
 #include <optional>
@@ -107,6 +108,6 @@ public:
 private:
     struct Impl;
     std::unique_ptr<Impl> impl;
-    std::atomic<std::shared_ptr<const AnalysisSnapshot>> frame;
+    AtomicSharedPtr<const AnalysisSnapshot> frame;
 };
 }

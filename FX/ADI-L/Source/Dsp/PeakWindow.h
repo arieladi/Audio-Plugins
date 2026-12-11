@@ -52,7 +52,7 @@ public:
 
     float process(float input, std::size_t periods) noexcept
     {
-        const auto magnitude = std::abs(finiteSample(input));
+        const auto magnitude = finiteMagnitude(input);
         if (std::bit_cast<std::uint32_t>(magnitude) != 0) zeroHistory = false;
         cursor = (cursor + 1) & historyMask;
         history[cursor] = magnitude;
@@ -80,7 +80,7 @@ public:
                                std::size_t frames, std::size_t periods, Scratch& scratch) noexcept
     {
         if (frames == 0) return;
-        const auto magnitude = std::abs(finiteSample(input));
+        const auto magnitude = finiteMagnitude(input);
         if (zeroHistory && std::bit_cast<std::uint32_t>(magnitude) == 0)
         {
             time += frames;
@@ -122,6 +122,13 @@ public:
 
 private:
     struct Entry { std::uint64_t time = 0; float value = 0.0f; };
+
+    static float finiteMagnitude(float input) noexcept
+    {
+        static_assert(sizeof(float) == sizeof(std::uint32_t) && std::numeric_limits<float>::is_iec559);
+        const auto raw = std::bit_cast<std::uint32_t>(input) & 0x7fffffffu;
+        return std::bit_cast<float>(raw < 0x7f800000u ? raw : 0u);
+    }
 
     static float maximumKeepingLeft(float left, float right) noexcept
     {
@@ -321,7 +328,7 @@ private:
                       Scratch& scratch) noexcept
     {
         for (std::size_t sample = 0; sample < count; ++sample)
-            scratch.magnitudes[sample] = std::abs(finiteSample(input[sample * inputStride]));
+            scratch.magnitudes[sample] = finiteMagnitude(input[sample * inputStride]);
         if (zeroHistory)
             for (std::size_t sample = 0; sample < count; ++sample)
                 if (std::bit_cast<std::uint32_t>(scratch.magnitudes[sample]) != 0)

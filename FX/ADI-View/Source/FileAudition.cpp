@@ -1,4 +1,5 @@
 #include "FileAudition.h"
+#include "../Analysis/AtomicSharedPtr.h"
 #include "adi/dsp/loudness.hpp"
 #include "../Analysis/upstream/adi/dsp/spectrum.hpp"
 #include <algorithm>
@@ -286,7 +287,7 @@ struct FileAudition::Stream
     const size_t capacity;
     std::vector<Stereo> frames;
     std::atomic<bool> wantCurve{};
-    std::atomic<std::shared_ptr<const Curve>> published;
+    adiview::AtomicSharedPtr<const Curve> published;
     struct Analyser
     {
         explicit Analyser(double rate)

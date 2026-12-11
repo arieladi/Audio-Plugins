@@ -1,4 +1,5 @@
 #include "Processor.h"
+#include "../../../Shared/DecimalFloat.h"
 #include "../../../Shared/MeterColumnClock.h"
 #include "Editor.h"
 #include "Engines/QualityStrip.h"
@@ -468,7 +469,7 @@ bool Processor::applyState(const void* data, int size, bool userPreset)
             return false;
         const auto text = child["value"].toString().toStdString();
         float value = 0;
-        auto parsed = std::from_chars(text.data(), text.data() + text.size(), value);
+        auto parsed = adi::fromCharsFloat(text.data(), text.data() + text.size(), value);
         const auto& limits = state.getParameter(id)->getNormalisableRange();
         if (parsed.ec != std::errc{} || parsed.ptr != text.data() + text.size() || !std::isfinite(value) ||
             value < limits.start || value > limits.end || limits.snapToLegalValue(value) != value)
@@ -482,7 +483,7 @@ bool Processor::applyState(const void* data, int size, bool userPreset)
         float unit = p->convertTo0to1(physical);
         if (child.hasProperty("position")) {
             const auto text = child["position"].toString().toStdString();
-            const auto decoded = std::from_chars(text.data(), text.data() + text.size(), unit);
+            const auto decoded = adi::fromCharsFloat(text.data(), text.data() + text.size(), unit);
             if (decoded.ec != std::errc{} || decoded.ptr != text.data() + text.size() ||
                 !std::isfinite(unit) || unit < 0.f || unit > 1.f)
                 return false;

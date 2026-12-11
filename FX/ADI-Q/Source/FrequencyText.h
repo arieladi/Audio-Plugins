@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../../../Shared/DecimalFloat.h"
 #include <juce_core/juce_core.h>
 #include <algorithm>
 #include <array>
@@ -23,7 +24,7 @@ inline std::optional<double> decimal(juce::String text)
     if (text.isEmpty()) return {};
     const auto bytes = text.toStdString();
     double value = 0.0;
-    const auto result = std::from_chars(bytes.data(), bytes.data() + bytes.size(), value);
+    const auto result = adi::fromCharsFloat(bytes.data(), bytes.data() + bytes.size(), value);
     if (result.ec != std::errc() || result.ptr != bytes.data() + bytes.size() || !std::isfinite(value))
         return {};
     return value;

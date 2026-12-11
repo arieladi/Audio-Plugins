@@ -1,4 +1,5 @@
 #include "Parameters.h"
+#include "../../../Shared/DecimalFloat.h"
 #include "adi/mix/compressor/ControlMapping.hpp"
 #include "adi/mix/key_eq/Settings.hpp"
 #include <algorithm>
@@ -187,7 +188,7 @@ public:
       if (begin != end && *begin == '-') return getValue();
     }
     float value{};
-    const auto result = std::from_chars(begin, end, value);
+    const auto result = adi::fromCharsFloat(begin, end, value);
     if (result.ec != std::errc{} || !std::isfinite(value)) return getValue();
     const auto unit = juce::String::fromUTF8(result.ptr).trim();
     const bool percent = unit == "%";
