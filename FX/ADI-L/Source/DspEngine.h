@@ -39,7 +39,12 @@ struct MeterSnapshot
     float shortTermLUFS = -160.0f;
     float integratedLUFS = -160.0f;
     float loudnessRange = 0.0f;
+    float maxMomentaryLUFS = -160.0f;
+    float maxShortTermLUFS = -160.0f;
+    float heldOutputPeak = -160.0f;
+    float heldTruePeak = -160.0f;
     float gainReduction = 0.0f;
+    float heldGainReduction = 0.0f;
     int channels = 0;
     bool clipping = false;
     bool processingError = false;
@@ -88,6 +93,8 @@ public:
     void setMeteringOptions(bool truePeak, bool paused) noexcept;
     void setLoudnessRecording(bool recording) noexcept;
     void resetLoudness() noexcept;
+    void resetPeakHold() noexcept;
+    void resetGainReductionHold() noexcept;
     void resetMeters() noexcept;
     MeterSnapshot getMeterSnapshot() const noexcept;
     void enableDisplayHistory(bool enabled) noexcept;

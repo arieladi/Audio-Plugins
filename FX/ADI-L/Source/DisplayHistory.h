@@ -12,6 +12,16 @@ namespace adil::display
 {
 enum class Mode { slowDown, fast, slow, infinite, off };
 enum class Scale { db16, db32, db48, k12, k14, k20, loudness };
+enum class TruePeakState { normal, aboveCeiling, aboveZero };
+
+inline TruePeakState truePeakState(float peakDb, float ceilingDb, bool clipping) noexcept
+{
+    if (clipping || (std::isfinite(peakDb) && peakDb > 0.0f))
+        return TruePeakState::aboveZero;
+    if (std::isfinite(peakDb) && peakDb > -159.0f && std::isfinite(ceilingDb) && peakDb > ceilingDb + 0.005f)
+        return TruePeakState::aboveCeiling;
+    return TruePeakState::normal;
+}
 
 struct Levels
 {

@@ -63,6 +63,16 @@ public:
     void setEditorSize(juce::Point<int> size);
     adil::MeterSnapshot meters() const noexcept { return activeEngine.load(std::memory_order_acquire)->getMeterSnapshot(); }
     void resetMeters() noexcept { activeEngine.load(std::memory_order_acquire)->resetMeters(); }
+    void resetPeakHold() noexcept
+    {
+        engine.resetPeakHold();
+        exportEngine.resetPeakHold();
+    }
+    void resetGainReductionHold() noexcept
+    {
+        engine.resetGainReductionHold();
+        exportEngine.resetGainReductionHold();
+    }
     void resetLoudness() noexcept
     {
         engine.resetLoudness();

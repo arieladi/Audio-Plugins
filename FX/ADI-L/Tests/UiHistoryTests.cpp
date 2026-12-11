@@ -439,6 +439,142 @@ void deferredRestoreLifetime()
     check(dispatchUntil([subsequent] { return *subsequent; }), "Subsequent asynchronous posts must still dispatch");
    #endif
 }
+void loudnessPanelAndMeterReadouts()
+{
+    const auto renderDisplay = [](juce::Component& display)
+    {
+        juce::Image image(juce::Image::RGB, display.getWidth(), display.getHeight(), true, juce::SoftwareImageType());
+        juce::Graphics graphics(image);
+        display.paintEntireComponent(graphics, false);
+        return image;
+    };
+    const auto clickAt = [](juce::Component& component, juce::Point<float> point)
+    {
+        const auto now = juce::Time::getCurrentTime();
+        juce::MouseEvent event(juce::Desktop::getInstance().getMainMouseSource(), point,
+            juce::ModifierKeys(juce::ModifierKeys::leftButtonModifier), 1, 0, 0, 0, 0,
+            &component, &component, now, point, now, 1, false);
+        component.mouseDown(event);
+    };
+    const auto countPixels = [](const juce::Image& image, juce::Rectangle<int> region, auto predicate)
+    {
+        int count = 0;
+        const auto clipped = region.getIntersection(image.getBounds());
+        for (int y = clipped.getY(); y < clipped.getBottom(); ++y)
+            for (int x = clipped.getX(); x < clipped.getRight(); ++x)
+                if (predicate(image.getPixelAt(x, y))) ++count;
+        return count;
+    };
+
+    auto processor = std::make_unique<ADILAudioProcessor>();
+    processor->prepareToPlay(48000.0, 512);
+    processor->history.setValue(processor->parameter(adil::visualizationScale), 6.0f);
+    processor->history.setValue(processor->parameter(adil::truePeakMeter), 1.0f);
+    processor->history.setValue(processor->parameter(adil::output), -1.0f);
+    processor->history.setValue(processor->parameter(adil::gain), 6.0f);
+
+    // Feed loud + quiet passages so LRA, Max M, Max S, peak, and gain reduction are all active.
+    juce::AudioBuffer<float> audio(2, 512);
+    juce::MidiBuffer midi;
+    const auto feedBlocks = [&](int blocks, float amplitude)
+    {
+        for (int b = 0; b < blocks; ++b)
+        {
+            for (int c = 0; c < 2; ++c)
+                for (int s = 0; s < 512; ++s)
+                    audio.setSample(c, s, amplitude * std::sin(2.0f * juce::MathConstants<float>::pi * 1000.0f
+                                    * static_cast<float>(b * 512 + s) / 48000.0f));
+            processor->processBlock(audio, midi);
+        }
+    };
+    feedBlocks(400, 0.7f);
+    feedBlocks(400, 0.1f);
+
+    const auto measured = processor->meters();
+    check(measured.loudnessRange > 1.0f, "Loudness snapshot reports nonzero LRA across dynamic material");
+    check(measured.maxMomentaryLUFS > -30.0f && measured.maxShortTermLUFS > -30.0f,
+          "Loudness snapshot reports max momentary and max short-term values");
+    check(measured.heldTruePeak > -3.0f && measured.heldTruePeak <= 0.0f && !measured.clipping,
+          "Limited material holds a peak below 0 dBTP");
+    check(measured.heldGainReduction > 1.0f, "Limited material holds peak gain reduction");
+
+    const auto isYellow = [](juce::Colour c) { return c.getRed() > 170 && c.getGreen() > 130 && c.getBlue() < 110; };
+    const auto isRed = [](juce::Colour c) { return c.getRed() > 170 && c.getGreen() < 110 && c.getBlue() < 110; };
+    const auto isBright = [](juce::Colour c) { return c.getBrightness() > 0.35f; };
+
+    // 1. Normal state: ceiling above held peak (0.0 dB vs ~-1.0 dBTP).
+    processor->history.setValue(processor->parameter(adil::output), 0.0f);
+    {
+        ADILAudioProcessorEditor editor(*processor);
+        auto* display = editor.findChildWithID("historyDisplay");
+        check(display != nullptr, "History display exists");
+        const auto area = display->getLocalBounds().reduced(12).withTrimmedTop(18);
+        const auto loudArea = area.withLeft(area.getRight() - 172);
+        const auto channels = area.withRight(loudArea.getX()).withLeft(loudArea.getX() - 70);
+        const auto peakRect = channels.withWidth(40).withHeight(14);
+        const auto image = renderDisplay(*display);
+        check(countPixels(image, peakRect, isBright) >= 5
+              && countPixels(image, peakRect, isYellow) == 0
+              && countPixels(image, peakRect, isRed) == 0,
+              "Peak readout stays normal colour at or below ceiling");
+        const auto statsRect = juce::Rectangle<int>(loudArea.getX() + 4, loudArea.getBottom() - 52, loudArea.getWidth() - 8, 25);
+        check(countPixels(image, statsRect, isBright) >= 40,
+              "Loudness panel displays LRA and max momentary / max short-term");
+    }
+
+    // 2. Above-ceiling state: ceiling lowered below held peak (-3.0 dB vs ~-1.0 dBTP, <= 0 dBTP).
+    processor->history.setValue(processor->parameter(adil::output), -3.0f);
+    {
+        ADILAudioProcessorEditor editor(*processor);
+        auto* display = editor.findChildWithID("historyDisplay");
+        check(display != nullptr, "History display exists");
+        const auto area = display->getLocalBounds().reduced(12).withTrimmedTop(18);
+        const auto loudArea = area.withLeft(area.getRight() - 172);
+        const auto channels = area.withRight(loudArea.getX()).withLeft(loudArea.getX() - 70);
+        const auto peakRect = channels.withWidth(40).withHeight(14);
+        const auto image = renderDisplay(*display);
+        check(countPixels(image, peakRect, isYellow) >= 5 && countPixels(image, peakRect, isRed) == 0,
+              "Peak readout colours amber/yellow when above ceiling and <= 0 dBTP");
+    }
+
+    // 3. Above 0 dBTP state: bypass with hot input (> 1.0) triggers > 0 dBTP / clipping -> red.
+    processor->history.setValue(processor->parameter(adil::bypass), 1.0f);
+    feedBlocks(4, 1.25f);
+    processor->history.setValue(processor->parameter(adil::bypass), 0.0f);
+    check(processor->meters().clipping && processor->meters().heldTruePeak > 0.0f,
+          "Over-zero signal sets true-peak above 0 dBTP and clipping latch");
+    {
+        ADILAudioProcessorEditor editor(*processor);
+        auto* display = editor.findChildWithID("historyDisplay");
+        check(display != nullptr, "History display exists");
+        const auto area = display->getLocalBounds().reduced(12).withTrimmedTop(18);
+        const auto loudArea = area.withLeft(area.getRight() - 172);
+        const auto channels = area.withRight(loudArea.getX()).withLeft(loudArea.getX() - 70);
+        const auto peakRect = channels.withWidth(40).withHeight(14);
+        const auto grRect = channels.withTrimmedLeft(40).withHeight(14);
+        const auto image = renderDisplay(*display);
+        check(countPixels(image, peakRect, isRed) >= 5, "Peak readout colours red above 0 dBTP");
+
+        // Clicking peak readout resets peak/clipping without resetting held GR or loudness.
+        clickAt(*display, peakRect.getCentre().toFloat());
+        const auto afterPeakClick = processor->meters();
+        check(!afterPeakClick.clipping && afterPeakClick.heldTruePeak <= -159.0f && afterPeakClick.heldOutputPeak <= -159.0f,
+              "Clicking peak readout resets held peak and clipping latch");
+        check(afterPeakClick.heldGainReduction > 1.0f && afterPeakClick.loudnessRange > 1.0f,
+              "Clicking peak readout preserves held gain reduction and loudness");
+        const auto afterPeakImage = renderDisplay(*display);
+        check(countPixels(afterPeakImage, peakRect, isRed) == 0 && countPixels(afterPeakImage, peakRect, isYellow) == 0,
+              "Resetting peak readout restores normal colour immediately");
+
+        // Clicking gain-reduction readout resets held GR without disturbing loudness.
+        clickAt(*display, grRect.getCentre().toFloat());
+        const auto afterGrClick = processor->meters();
+        check(afterGrClick.heldGainReduction == 0.0f && afterGrClick.gainReduction == 0.0f,
+              "Clicking gain-reduction readout resets held gain reduction");
+        check(afterGrClick.loudnessRange > 1.0f,
+              "Clicking gain-reduction readout preserves loudness");
+    }
+}
 }
 
 bool runUiHistoryTests()
@@ -449,7 +585,8 @@ bool runUiHistoryTests()
         {"effective playback caption", effectivePlaybackCaption}, {"responsive display controls", responsiveDisplayControls}, {"popup menu rows", popupMenuRows},
         {"comparison transactions", comparisonTransactions},
         {"restore gesture boundary", restoreGestureBoundary}, {"automation wheel rebasing", automationRebasesWheel},
-        {"readout zero normalization", displayZeroNormalization}, {"deferred restore lifetime", deferredRestoreLifetime}})
+        {"readout zero normalization", displayZeroNormalization}, {"deferred restore lifetime", deferredRestoreLifetime},
+        {"loudness panel and meter readouts", loudnessPanelAndMeterReadouts}})
     {
         try { test(); std::cout << "PASS " << name << '\n'; }
         catch (const AsyncDispatchUnavailable&) { std::cout << "SKIP " << name << ": no bounded message pump on this platform\n"; }
