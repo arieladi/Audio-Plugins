@@ -1,5 +1,8 @@
 #include "PluginEditor.h"
 #include "SensitivityCurve.h"
+#include "../../../Shared/KnobReset.h"
+#include "../../../Shared/PeakReadoutReset.h"
+#include "../../../Shared/UndoShortcut.h"
 
 #include <algorithm>
 #include <cmath>
@@ -70,6 +73,11 @@ StillLookAndFeel::StillLookAndFeel()
     setColour(juce::TextEditor::outlineColourId, accentColour);
     setColour(juce::TooltipWindow::backgroundColourId, panel);
     setColour(juce::TooltipWindow::textColourId, ink);
+}
+
+juce::Label* StillLookAndFeel::createSliderTextBox(juce::Slider& slider)
+{
+    return adi::createCommandResetSliderTextBox(*this, slider);
 }
 
 juce::Slider::SliderLayout StillLookAndFeel::getSliderLayout(juce::Slider& slider)
@@ -238,7 +246,7 @@ void StillControl::bind(const juce::String& parameter, const juce::String& title
         else if (parameter.endsWith("Q"))
             slider.textFromValueFunction = [](double value) { return juce::String(value, 2); };
         slider.updateText();
-        slider.setDoubleClickReturnValue(true, target->convertFrom0to1(target->getDefaultValue()));
+        adi::enableCommandClickReset(slider, *target);
         slider.setDescription(target->getName(100));
         slider.setTooltip(target->getName(100));
         attachment = std::make_unique<juce::ParameterAttachment>(*target,
@@ -666,9 +674,10 @@ StillAudioProcessorEditor::StillAudioProcessorEditor(StillAudioProcessor& owner)
       deltaAttachment(owner, "delta", delta), powerAttachment(owner, "bypass", power, true)
 {
     setLookAndFeel(&lookAndFeel);
+    setWantsKeyboardFocus(true);
     for (auto* component : std::initializer_list<juce::Component*> { &spectrum, &mode, &depth, &sharpness, &selectivity, &attack, &release,
         &bandFrequency, &bandSensitivity, &bandQ, &bandBalance, &bandType, &bandEnabled, &stereoMode, &stereoLink, &balance,
-        &resolution, &oversampling, &inputTrim, &mix, &trim, &sidechain, &bypass, &power, &delta, &undo, &redo,
+        &resolution, &oversampling, &inputTrim, &mix, &trim, &sidechain, &bypass, &power, &delta, &slotA, &slotB, &copySlot, &undo, &redo,
         &presetBrowser, &savePreset, &loadPreset, &presetStatus })
         addAndMakeVisible(component);
     for (auto* button : { &bandEnabled, &sidechain, &bypass, &power, &delta })
@@ -676,6 +685,8 @@ StillAudioProcessorEditor::StillAudioProcessorEditor(StillAudioProcessor& owner)
         button->setClickingTogglesState(true);
         button->setColour(juce::TextButton::buttonOnColourId, accentColour);
     }
+    for (auto* button : { &slotA, &slotB })
+        button->setColour(juce::TextButton::buttonOnColourId, accentColour);
     for (size_t index = 0; index < bandTabs.size(); ++index)
     {
         auto& button = bandTabs[index];
@@ -686,6 +697,8 @@ StillAudioProcessorEditor::StillAudioProcessorEditor(StillAudioProcessor& owner)
     }
     savePreset.setConnectedEdges(juce::Button::ConnectedOnRight);
     loadPreset.setConnectedEdges(juce::Button::ConnectedOnLeft);
+    slotA.setConnectedEdges(juce::Button::ConnectedOnRight);
+    slotB.setConnectedEdges(juce::Button::ConnectedOnLeft);
     undo.setConnectedEdges(juce::Button::ConnectedOnRight);
     redo.setConnectedEdges(juce::Button::ConnectedOnLeft);
     power.setTitle("Processing power");
@@ -695,10 +708,17 @@ StillAudioProcessorEditor::StillAudioProcessorEditor(StillAudioProcessor& owner)
     bypass.setTooltip("Pass the latency-aligned dry signal.");
     delta.setTooltip("Listen to the component removed by resonance processing.");
     sidechain.setTooltip("Use audio routed to the external sidechain bus as the detector signal.");
+    slotA.onClick = [this] { processor.selectComparisonSlot(0); updateComparisonButtons(); updateHistoryButtons(); };
+    slotB.onClick = [this] { processor.selectComparisonSlot(1); updateComparisonButtons(); updateHistoryButtons(); };
+    copySlot.onClick = [this] { processor.copyComparisonSlot(); };
+    slotA.setTooltip("Select comparison bank A.");
+    slotB.setTooltip("Select comparison bank B.");
+    copySlot.setTooltip("Copy the active bank to the inactive bank.");
     undo.onClick = [this] { processor.history.undo(); updateHistoryButtons(); };
     redo.onClick = [this] { processor.history.redo(); updateHistoryButtons(); };
     processor.history.addChangeListener(this);
     updateHistoryButtons();
+    updateComparisonButtons();
     presetBrowser.setTextWhenNothingSelected("Choose preset");
     presetBrowser.setTooltip("Initialize or load one of your saved ADI-Still presets.");
     presetBrowser.onChange = [this]
@@ -780,18 +800,27 @@ void StillAudioProcessorEditor::timerCallback()
     if (!visible) return;
     spectrum.refreshDisplay();
     const auto peakDb = juce::Decibels::gainToDecibels(processor.engine.getPeak(), -60.0f);
+    const auto heldPeakDb = juce::Decibels::gainToDecibels(processor.heldOutputPeak(), -60.0f);
     const int pixels = juce::roundToInt(56.0f * juce::jlimit(0.0f, 1.0f, (peakDb + 60.0f) / 60.0f))
                      + (peakDb > 0.0f ? 57 : 0);
-    const int reduction = juce::roundToInt(10.0f * processor.engine.getMaximumReduction());
-    if (pixels != lastMeterPixels || reduction != lastReductionTenths)
+    const int heldPixels = juce::roundToInt(56.0f * juce::jlimit(0.0f, 1.0f, (heldPeakDb + 60.0f) / 60.0f))
+                         + (heldPeakDb > 0.0f ? 57 : 0);
+    const int reduction = juce::roundToInt(10.0f * processor.heldReduction());
+    if (pixels != lastMeterPixels || heldPixels != lastHeldMeterPixels || reduction != lastReductionTenths)
     {
         lastMeterPixels = pixels;
+        lastHeldMeterPixels = heldPixels;
         lastReductionTenths = reduction;
         repaint(getLocalBounds().getProportion(juce::Rectangle<float> { 0.74f, 0.0f, 0.26f, 0.07f }));
     }
+    updateComparisonButtons();
 }
 
-void StillAudioProcessorEditor::changeListenerCallback(juce::ChangeBroadcaster*) { updateHistoryButtons(); }
+void StillAudioProcessorEditor::changeListenerCallback(juce::ChangeBroadcaster*)
+{
+    updateHistoryButtons();
+    updateComparisonButtons();
+}
 
 void StillAudioProcessorEditor::updateHistoryButtons()
 {
@@ -799,6 +828,41 @@ void StillAudioProcessorEditor::updateHistoryButtons()
     redo.setEnabled(processor.history.canRedo());
     undo.setTooltip(undo.isEnabled() ? "Undo: " + processor.history.undoDescription() : "Nothing to undo.");
     redo.setTooltip(redo.isEnabled() ? "Redo: " + processor.history.redoDescription() : "Nothing to redo.");
+}
+
+void StillAudioProcessorEditor::updateComparisonButtons()
+{
+    const bool second = processor.activeComparisonSlot() == 1;
+    slotA.setToggleState(!second, juce::dontSendNotification);
+    slotB.setToggleState(second, juce::dontSendNotification);
+    copySlot.setButtonText(second ? "B > A" : "A > B");
+}
+
+juce::Rectangle<int> StillAudioProcessorEditor::scaledLogicalRect(float x, float y, float w, float h) const
+{
+    const auto scale = juce::AffineTransform::scale(static_cast<float>(getWidth()) / 1120.0f,
+                                                    static_cast<float>(getHeight()) / 760.0f);
+    return juce::Rectangle<float>(x, y, w, h).transformedBy(scale).toNearestIntEdges();
+}
+
+bool StillAudioProcessorEditor::keyPressed(const juce::KeyPress& key)
+{
+    return adi::handleUndoRedoShortcut(key,
+        [this] { processor.history.undo(); updateHistoryButtons(); },
+        [this] { processor.history.redo(); updateHistoryButtons(); });
+}
+
+void StillAudioProcessorEditor::mouseDown(const juce::MouseEvent& event)
+{
+    if (adi::handlePeakReadoutClick(event,
+            adi::peakReadoutZone(scaledLogicalRect(836.0f, 12.0f, 92.0f, 30.0f), [this] { processor.resetOutputPeakHold(); }),
+            adi::peakReadoutZone(scaledLogicalRect(938.0f, 12.0f, 160.0f, 30.0f), [this] { processor.resetReductionHold(); })))
+    {
+        lastMeterPixels = -1;
+        lastHeldMeterPixels = -1;
+        lastReductionTenths = -1;
+        repaint(getLocalBounds().getProportion(juce::Rectangle<float> { 0.74f, 0.0f, 0.26f, 0.07f }));
+    }
 }
 
 void StillAudioProcessorEditor::refreshPresets(const juce::File& selected)
@@ -916,21 +980,29 @@ void StillAudioProcessorEditor::paint(juce::Graphics& graphics)
     graphics.fillRect(0, 0, 1120, 52);
     graphics.setColour(ink);
     graphics.setFont(font(23.0f, true));
-    graphics.drawText("ADI-Still", 46, 5, 160, 42, juce::Justification::centredLeft);
+    graphics.drawText("ADI-Still", 46, 5, 150, 42, juce::Justification::centredLeft);
     const auto peakDb = juce::Decibels::gainToDecibels(processor.engine.getPeak(), -60.0f);
+    const auto heldPeak = processor.heldOutputPeak();
+    const auto heldPeakDb = juce::Decibels::gainToDecibels(heldPeak, -60.0f);
     const auto fill = juce::jlimit(0.0f, 1.0f, (peakDb + 60.0f) / 60.0f);
+    const auto heldFill = juce::jlimit(0.0f, 1.0f, (heldPeakDb + 60.0f) / 60.0f);
     graphics.setColour(muted);
     graphics.setFont(font(10.0f, true));
     graphics.drawText("OUT", 836, 15, 27, 24, juce::Justification::centred);
     graphics.setColour(border);
     graphics.fillRoundedRectangle(866.0f, 24.0f, 56.0f, 5.0f, 2.5f);
-    graphics.setColour(peakDb > 0.0f ? coral : accentColour);
+    graphics.setColour((peakDb > 0.0f || heldPeakDb > 0.0f) ? coral : accentColour);
     graphics.fillRoundedRectangle(866.0f, 24.0f, 56.0f * fill, 5.0f, 2.5f);
+    if (heldPeak > 1.0e-5f)
+    {
+        graphics.setColour(heldPeakDb > 0.0f ? coral : ink);
+        graphics.fillRect(866.0f + juce::jlimit(0.0f, 54.0f, 56.0f * heldFill), 22.0f, 2.0f, 9.0f);
+    }
     graphics.setColour(muted);
     graphics.drawText("Reduction", 938, 15, 66, 24, juce::Justification::centredLeft);
     graphics.setColour(coral);
     graphics.setFont(font(15.0f, true));
-    graphics.drawText(juce::String(processor.engine.getMaximumReduction(), 1) + " dB", 1004, 15, 90, 24, juce::Justification::centredRight);
+    graphics.drawText(juce::String(processor.heldReduction(), 1) + " dB", 1004, 15, 90, 24, juce::Justification::centredRight);
     drawPanel(graphics, { 16.0f, 64.0f, 1088.0f, 112.0f });
     drawPanel(graphics, { 16.0f, 524.0f, 1088.0f, 100.0f });
     drawPanel(graphics, { 16.0f, 636.0f, 1088.0f, 100.0f });
@@ -949,12 +1021,15 @@ void StillAudioProcessorEditor::resized()
 {
     processor.editorSize = { getWidth(), getHeight() };
     power.setBounds(12, 12, 32, 30);
-    presetBrowser.setBounds(212, 13, 288, 28);
-    savePreset.setBounds(512, 13, 66, 28);
-    loadPreset.setBounds(578, 13, 66, 28);
+    presetBrowser.setBounds(204, 13, 218, 28);
+    savePreset.setBounds(430, 13, 58, 28);
+    loadPreset.setBounds(488, 13, 58, 28);
+    slotA.setBounds(558, 13, 34, 28);
+    slotB.setBounds(592, 13, 34, 28);
+    copySlot.setBounds(632, 13, 72, 28);
     presetStatus.setBounds(326, 133, 332, 28);
-    undo.setBounds(666, 13, 80, 28);
-    redo.setBounds(746, 13, 80, 28);
+    undo.setBounds(716, 13, 52, 28);
+    redo.setBounds(768, 13, 52, 28);
     inputTrim.setBounds(24, 70, 90, 100);
     mix.setBounds(120, 70, 90, 100);
     trim.setBounds(216, 70, 90, 100);

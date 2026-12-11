@@ -1,4 +1,5 @@
 #pragma once
+#include "../../../Shared/ComparisonSlots.h"
 #include "../../../Shared/MidiMappedProcessor.h"
 #include "../../../Shared/MeterColumnClock.h"
 #include "GateAudio.h"
@@ -35,6 +36,9 @@ class Processor final : public adi::MidiMappedProcessor
     juce::AudioProcessorEditor* createEditor() override;
     void getStateInformation(juce::MemoryBlock&) override;
     bool restoreState(const void*, int) override;
+    int activeComparisonSlot() const noexcept { return comparison.activeSlot(); }
+    void selectComparisonSlot(int slot);
+    void copyComparisonSlot() { comparison.copyCurrentToOther(*this); }
 
     juce::UndoManager undo;
     juce::AudioProcessorValueTreeState state;
@@ -63,5 +67,6 @@ class Processor final : public adi::MidiMappedProcessor
     std::array<float, 2> meterInput{}, meterOutput{};
     float meterKey = 0, meterMin = 1, meterMax = 1;
     std::atomic<bool> recall{false};
+    adi::ParameterComparisonSlots comparison;
 };
 } // namespace adig

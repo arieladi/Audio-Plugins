@@ -22,6 +22,7 @@ StillAudioProcessor::StillAudioProcessor()
             cacheParameter(24 + band * 6 + field, "band" + juce::String(static_cast<int>(band + 1)) + suffixes[field]);
     cacheParameter(48, "oversampling");
     parameters.state.setProperty("schemaVersion", 3, nullptr);
+    comparison.initialize(*this);
     setLatencySamples(still::ResonanceEngine::fftSize);
 }
 
@@ -182,6 +183,8 @@ void StillAudioProcessor::process(juce::AudioBuffer<float>& buffer, bool forceBy
     engine.process(output.getArrayOfWritePointers(), output.getNumChannels(), buffer.getNumSamples(), values,
                    sidechain.getArrayOfReadPointers(), sidechain.getNumChannels(),
                    displayVisible.load(std::memory_order_relaxed));
+    outputPeakHold.update(engine.getPeak());
+    reductionHold.update(engine.getMaximumReduction());
 }
 
 void StillAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer&) { process(buffer, false); }
@@ -203,9 +206,29 @@ const juce::String StillAudioProcessor::getProgramName(int) { return "Default"; 
 void StillAudioProcessor::changeProgramName(int, const juce::String&) {}
 juce::AudioProcessorParameter* StillAudioProcessor::getBypassParameter() const { return parameters.getParameter("bypass"); }
 
+void StillAudioProcessor::selectComparisonSlot(int slot)
+{
+    comparison.selectSlot(slot, *this, [this, slot](const std::vector<float>& values)
+    {
+        std::vector<juce::RangedAudioParameter*> targets;
+        const auto& params = getParameters();
+        targets.reserve(static_cast<size_t>(params.size()));
+        for (auto* parameter : params)
+            if (auto* ranged = dynamic_cast<juce::RangedAudioParameter*>(parameter))
+                targets.push_back(ranged);
+        auto gesture = history.begin(slot == 1 ? "Compare B" : "Compare A", targets);
+        const auto count = std::min(static_cast<size_t>(params.size()), values.size());
+        for (size_t index = 0; index < count; ++index)
+            if (auto* ranged = dynamic_cast<juce::RangedAudioParameter*>(params[static_cast<int>(index)]))
+                gesture->setValue(*ranged, ranged->convertFrom0to1(values[index]));
+    });
+}
+
 void StillAudioProcessor::getStateInformation(juce::MemoryBlock& destination)
 {
-    if (const auto xml = parameters.copyState().createXml())
+    auto tree = parameters.copyState();
+    comparison.writeToTree(tree, *this);
+    if (const auto xml = tree.createXml())
         copyXmlToBinary(*xml, destination);
 }
 
@@ -215,6 +238,9 @@ bool StillAudioProcessor::restoreState(const void* data, int sizeInBytes)
     if (!xml || !xml->hasTagName(parameters.state.getType()))
         return false;
     auto state = juce::ValueTree::fromXml(*xml);
+    adi::ParameterComparisonSlots::Restored restoredComparison;
+    if (!adi::ParameterComparisonSlots::readFromTree(state, *this, restoredComparison))
+        return false;
     auto hasOversampling = false;
     for (const auto& child : state)
         hasOversampling = hasOversampling || child.getProperty("id").toString() == "oversampling";
@@ -226,7 +252,11 @@ bool StillAudioProcessor::restoreState(const void* data, int sizeInBytes)
         state.appendChild(oversampling, nullptr);
     }
     state.setProperty("schemaVersion", 3, nullptr);
-    history.clearForRestore([this, &state] { parameters.replaceState(state); });
+    history.clearForRestore([this, &state, &restoredComparison]
+    {
+        parameters.replaceState(state);
+        comparison.applyRestored(restoredComparison, *this);
+    });
     return true;
 }
 

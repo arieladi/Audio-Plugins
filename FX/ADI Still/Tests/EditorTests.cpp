@@ -436,4 +436,117 @@ void runStillEditorTests()
                 "Mono sensitivity curve incorrectly responds to a disabled channel balance.");
     std::cout << "PASS mono sensitivity rendering ignores inapplicable channel balance\n";
     checkUndoAndPresets();
+
+    // Suite basics: Ctrl/Cmd+Z undo/redo, Ctrl/Cmd+click knob reset, meter peak/reduction reset, A/B persistence.
+    {
+        auto stillProc = std::make_unique<StillAudioProcessor>();
+        stillProc->prepareToPlay(48000.0, 512);
+        auto stillUi = std::unique_ptr<juce::AudioProcessorEditor>(stillProc->createEditor());
+        requireEditor(stillUi != nullptr && stillUi->getWantsKeyboardFocus(),
+                      "ADI Still editor wants keyboard focus");
+        checkEditorBounds(*stillUi);
+        auto& amountSlider = sliderNamed(*stillUi, "AMOUNT");
+        const auto defaultDepth = parameterValue(*stillProc, "depth");
+        stillProc->history.clear();
+        amountSlider.setValue(10.0, juce::sendNotificationSync);
+        requireEditor(std::abs(parameterValue(*stillProc, "depth") - 10.0f) < 0.01f,
+                      "ADI Still amount edited");
+        requireEditor(stillUi->keyPressed(juce::KeyPress('z', juce::ModifierKeys::commandModifier, 0))
+                      && std::abs(parameterValue(*stillProc, "depth") - defaultDepth) < 0.01f,
+                      "ADI Still Ctrl/Cmd+Z undoes edit");
+        requireEditor(stillUi->keyPressed(juce::KeyPress('Z', juce::ModifierKeys::commandModifier | juce::ModifierKeys::shiftModifier, 0))
+                      && std::abs(parameterValue(*stillProc, "depth") - 10.0f) < 0.01f,
+                      "ADI Still Ctrl/Cmd+Shift+Z redoes edit");
+        GestureAudit resetAudit(*stillProc, { "depth" });
+        const auto now = juce::Time::getCurrentTime();
+        const auto centre = amountSlider.getLocalBounds().getCentre().toFloat();
+        amountSlider.mouseDown(juce::MouseEvent(juce::Desktop::getInstance().getMainMouseSource(), centre,
+            juce::ModifierKeys(juce::ModifierKeys::commandModifier | juce::ModifierKeys::leftButtonModifier),
+            1.0f, 0.0f, 0.0f, 0.0f, 0.0f, &amountSlider, &amountSlider, now, centre, now, 1, false));
+        requireEditor(std::abs(parameterValue(*stillProc, "depth") - defaultDepth) < 0.01f
+                      && resetAudit.balanced() && resetAudit.begins == 1,
+                      "ADI Still Ctrl/Cmd+click resets knob to default with balanced host gesture");
+
+        // Feed loud resonant signal so output peak and reduction readouts are nonzero, then click to reset both.
+        stillProc->displayVisible.store(true, std::memory_order_relaxed);
+        stillProc->parameters.getParameter("depth")->setValueNotifyingHost(
+            stillProc->parameters.getParameter("depth")->convertTo0to1(12.0f));
+        juce::AudioBuffer<float> audio(2, 512);
+        juce::MidiBuffer midi;
+        for (int b = 0; b < 24; ++b)
+        {
+            for (int c = 0; c < 2; ++c)
+                for (int s = 0; s < 512; ++s)
+                    audio.setSample(c, s, 0.8f * std::sin(2.0f * juce::MathConstants<float>::pi * 5000.0f
+                                    * static_cast<float>(b * 512 + s) / 48000.0f));
+            stillProc->processBlock(audio, midi);
+        }
+        audio.clear();
+        for (int b = 0; b < 32; ++b)
+            stillProc->processBlock(audio, midi);
+        const auto beforeSnap = stillUi->createComponentSnapshot(stillUi->getLocalBounds());
+        const juce::Point<float> reductionClick(1040.0f, 26.0f);
+        stillUi->mouseDown(mouseEvent(*stillUi, reductionClick, reductionClick));
+        const auto afterRedSnap = stillUi->createComponentSnapshot(stillUi->getLocalBounds());
+        int redDiff = 0;
+        for (int y = 10; y < 44; ++y)
+            for (int x = 995; x < 1100; ++x)
+                if (beforeSnap.getPixelAt(x, y) != afterRedSnap.getPixelAt(x, y)) ++redDiff;
+        requireEditor(redDiff >= 8, "ADI Still clicking reduction readout resets held reduction");
+        const juce::Point<float> peakClick(890.0f, 26.0f);
+        stillUi->mouseDown(mouseEvent(*stillUi, peakClick, peakClick));
+        const auto afterPeakSnap = stillUi->createComponentSnapshot(stillUi->getLocalBounds());
+        int peakDiff = 0;
+        for (int y = 14; y < 40; ++y)
+            for (int x = 860; x < 928; ++x)
+                if (afterRedSnap.getPixelAt(x, y) != afterPeakSnap.getPixelAt(x, y)) ++peakDiff;
+        requireEditor(peakDiff >= 2, "ADI Still clicking output peak meter resets held peak");
+
+        // A/B slots survive editor close/reopen and state save/restore.
+        auto& btnA = buttonNamed(*stillUi, "A");
+        auto& btnB = buttonNamed(*stillUi, "B");
+        requireEditor(btnA.getToggleState() && !btnB.getToggleState(), "ADI Still starts on slot A");
+        sliderNamed(*stillUi, "AMOUNT").setValue(7.0, juce::sendNotificationSync);
+        invokeButton(btnB);
+        requireEditor(std::abs(parameterValue(*stillProc, "depth") - defaultDepth) < 0.01f,
+                      "ADI Still switching to B loads slot B");
+        sliderNamed(*stillUi, "AMOUNT").setValue(14.0, juce::sendNotificationSync);
+        stillUi.reset();
+        stillUi.reset(stillProc->createEditor());
+        checkEditorBounds(*stillUi);
+        requireEditor(buttonNamed(*stillUi, "B").getToggleState(),
+                      "ADI Still active slot B survives editor close/reopen");
+        invokeButton(buttonNamed(*stillUi, "A"));
+        requireEditor(std::abs(parameterValue(*stillProc, "depth") - 7.0f) < 0.01f,
+                      "ADI Still slot A survives editor close/reopen");
+        invokeButton(buttonNamed(*stillUi, "B"));
+        juce::MemoryBlock savedAb;
+        stillProc->getStateInformation(savedAb);
+        StillAudioProcessor restored;
+        requireEditor(restored.restoreState(savedAb.getData(), static_cast<int>(savedAb.getSize())),
+                      "ADI Still state with A/B restores");
+        std::unique_ptr<juce::AudioProcessorEditor> ui2(restored.createEditor());
+        requireEditor(buttonNamed(*ui2, "B").getToggleState()
+                      && std::abs(parameterValue(restored, "depth") - 14.0f) < 0.01f,
+                      "ADI Still restored state retains active slot B");
+        invokeButton(buttonNamed(*ui2, "A"));
+        requireEditor(std::abs(parameterValue(restored, "depth") - 7.0f) < 0.01f,
+                      "ADI Still restored state retains inactive slot A");
+        auto xml = juce::AudioProcessor::getXmlFromBinary(savedAb.getData(), static_cast<int>(savedAb.getSize()));
+        requireEditor(xml != nullptr && xml->getChildByName("Comparison") != nullptr,
+                      "ADI Still saves Comparison element");
+        auto* cmp = xml->getChildByName("Comparison");
+        cmp->setAttribute("active", "bad");
+        juce::MemoryBlock bad;
+        juce::AudioProcessor::copyXmlToBinary(*xml, bad);
+        requireEditor(!restored.restoreState(bad.getData(), static_cast<int>(bad.getSize()))
+                      && std::abs(parameterValue(restored, "depth") - 7.0f) < 0.01f,
+                      "ADI Still malformed Comparison rejected transactionally");
+        xml->removeChildElement(cmp, true);
+        juce::MemoryBlock legacy;
+        juce::AudioProcessor::copyXmlToBinary(*xml, legacy);
+        requireEditor(restored.restoreState(legacy.getData(), static_cast<int>(legacy.getSize())),
+                      "ADI Still legacy state without Comparison restores");
+        std::cout << "PASS suite basics (shortcuts, knob reset, meter reset, A/B persistence)\n";
+    }
 }

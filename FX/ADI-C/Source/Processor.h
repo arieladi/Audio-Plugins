@@ -1,4 +1,5 @@
 #pragma once
+#include "../../../Shared/ComparisonSlots.h"
 #include "../../../Shared/MidiMappedProcessor.h"
 #include "Parameters.h"
 
@@ -37,6 +38,9 @@ public:
     bool restoreState(const void*, int) override;
     bool loadUserPreset(const void*, int);
     void loadDefaultPreset();
+    int activeComparisonSlot() const noexcept { return comparison.activeSlot(); }
+    void selectComparisonSlot(int slot);
+    void copyComparisonSlot() { comparison.copyCurrentToOther(*this); }
     bool isControlAvailable(Control) const noexcept;
     bool isChoiceAvailable(Control, int index) const noexcept;
     float staticOutputDb(float inputDb) const noexcept;
@@ -68,5 +72,6 @@ private:
     std::atomic<bool> controlsDirty{true};
     std::array<std::atomic<float>*, controlCount> raw{};
     std::atomic<bool> recalled{false};
+    adi::ParameterComparisonSlots comparison;
 };
 } // namespace adic

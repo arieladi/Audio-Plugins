@@ -153,6 +153,7 @@ Processor::Processor()
         state.addParameterListener(ids[i], this);
     }
     (void)revertMidiMappings();
+    comparison.initialize(*this);
 }
 Processor::~Processor() {
     monitorEnvelopePositions(state, nullptr);
@@ -408,6 +409,12 @@ float Processor::keyResponseDb(float hz,int placement) const noexcept {
     }
     return static_cast<float>(20.*std::log10(std::max(1e-12,std::abs(h))));
 }
+void Processor::selectComparisonSlot(int slot)
+{
+    comparison.selectSlot(slot, *this, [this](const std::vector<float>& values) {
+        adi::ParameterComparisonSlots::applyToState(*this, state, undo, values);
+    });
+}
 void Processor::getStateInformation(juce::MemoryBlock& data)
 {
     auto tree = state.copyState();
@@ -423,6 +430,7 @@ void Processor::getStateInformation(juce::MemoryBlock& data)
     if (playbackQualityLimited()) tree.setProperty("limitPlaybackQuality", 1, nullptr);
     else tree.removeProperty("limitPlaybackQuality", nullptr);
     storeMappings(tree);
+    comparison.writeToTree(tree, *this);
     if (auto xml = tree.createXml())
         copyXmlToBinary(*xml, data);
 }
@@ -460,7 +468,10 @@ bool Processor::applyState(const void* data, int size, bool userPreset)
     const auto qualityLimit = tree.getProperty("limitPlaybackQuality", 0).toString();
     if (qualityLimit != "0" && qualityLimit != "1") return false;
     adi::MidiLearn::Mapping savedMappings;
-    if (!readMappings(tree, savedMappings) || tree.getNumChildren() != controlCount)
+    adi::ParameterComparisonSlots::Restored savedComparison;
+    if (!readMappings(tree, savedMappings) ||
+        !adi::ParameterComparisonSlots::readFromTree(tree, *this, savedComparison) ||
+        tree.getNumChildren() != controlCount)
         return false;
     for (const auto &id : ids)
     {
@@ -510,6 +521,8 @@ bool Processor::applyState(const void* data, int size, bool userPreset)
         const auto unit = timePositions[control == attack ? 0U : 1U];
         if (p->getValue() != unit) p->setValueNotifyingHost(unit);
     }
+    if (!userPreset)
+        comparison.applyRestored(savedComparison, *this);
     refreshLatency();
     controlsDirty.store(true, std::memory_order_release);
     recalled.store(true, std::memory_order_release);

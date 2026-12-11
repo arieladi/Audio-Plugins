@@ -17,6 +17,7 @@ Processor::Processor()
     for (std::size_t i = 0; i < raw.size(); ++i)
         raw[i] = state.getRawParameterValue(ids[i]);
     (void)revertMidiMappings();
+    comparison.initialize(*this);
 }
 Controls Processor::controls() const noexcept
 {
@@ -232,11 +233,19 @@ void Processor::processBlockBypassed(juce::AudioBuffer<float>& b, juce::MidiBuff
 {
     process(b, m, true);
 }
+void Processor::selectComparisonSlot(int slot)
+{
+    comparison.selectSlot(slot, *this, [this](const std::vector<float>& values)
+    {
+        adi::ParameterComparisonSlots::applyToState(*this, state, undo, values);
+    });
+}
 void Processor::getStateInformation(juce::MemoryBlock& data)
 {
     auto tree = state.copyState();
     tree.setProperty("version", 1, nullptr);
     storeMappings(tree);
+    comparison.writeToTree(tree, *this);
     if (auto xml = tree.createXml())
         copyXmlToBinary(*xml, data);
 }
@@ -249,7 +258,10 @@ bool Processor::restoreState(const void* data, int size)
         return false;
     auto tree = juce::ValueTree::fromXml(*xml);
     adi::MidiLearn::Mapping savedMappings;
-    if (!readMappings(tree, savedMappings) || tree.getNumChildren() != controlCount)
+    adi::ParameterComparisonSlots::Restored savedComparison;
+    if (!readMappings(tree, savedMappings)
+        || !adi::ParameterComparisonSlots::readFromTree(tree, *this, savedComparison)
+        || tree.getNumChildren() != controlCount)
         return false;
     for (const char* id : ids)
     {
@@ -266,6 +278,7 @@ bool Processor::restoreState(const void* data, int size)
     }
     restoreProjectMappings(savedMappings);
     state.replaceState(tree);
+    comparison.applyRestored(savedComparison, *this);
     recall.store(true);
     return true;
 }

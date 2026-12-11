@@ -1,4 +1,6 @@
 #include "Editor.h"
+#include "../../../Shared/PeakReadoutReset.h"
+#include "../../../Shared/UndoShortcut.h"
 #include <cstdlib>
 using namespace adiclip;
 namespace
@@ -139,6 +141,12 @@ class ClipValueLabel final : public juce::Label
 {
   public:
     explicit ClipValueLabel(juce::Slider &s) : slider(s) {}
+    void mouseDown(const juce::MouseEvent &e) override
+    {
+        if (adi::forwardCommandResetClick(slider, e))
+            return;
+        juce::Label::mouseDown(e);
+    }
     void mouseDrag(const juce::MouseEvent &e) override
     {
         if (!isBeingEdited() && e.getDistanceFromDragStart() > 3)
@@ -321,7 +329,7 @@ ClipControl::ClipControl(ClipProcessor &p, int i) : processor(p), index(i)
         if (i >= bandInput && i < bandMode) slider.setColour(juce::Slider::rotarySliderFillColourId, bandColours[(i - bandInput) % 4]);
         slider.setTextBoxStyle(juce::Slider::TextBoxBelow, false, 95, 22);
         slider.setTooltip(d.name);
-        slider.setDoubleClickReturnValue(true, d.initial);
+        adi::enableCommandClickReset(slider, d.initial);
         slider.setScrollWheelEnabled(true);
         slider.setVelocityModeParameters(1, 0, 0.0, false);
         const bool bandGain = (i >= bandInput && i < bandMix);
@@ -949,10 +957,14 @@ void ClipEditor::paint(juce::Graphics &g)
 }
 void ClipEditor::mouseDown(const juce::MouseEvent &e)
 {
-    if (e.x < getWidth() - 164 || e.y < meterTop || e.y >= meterTop + 5 * meterRow)
-        return;
-    const int row = (e.y - meterTop) / meterRow;
-    processor.resetMeters(row < 2 ? 6u : row == 2 ? 9u : 1u);
+    const auto rowBox = [&](int row) {
+        return juce::Rectangle<int>(getWidth() - 164, meterTop + row * meterRow, 148, meterRow);
+    };
+    if (adi::handlePeakReadoutClick(e,
+            adi::peakReadoutZone(rowBox(0).getUnion(rowBox(1)), [this] { processor.resetMeters(6u); }),
+            adi::peakReadoutZone(rowBox(2), [this] { processor.resetMeters(9u); }),
+            adi::peakReadoutZone(rowBox(3).getUnion(rowBox(4)), [this] { processor.resetMeters(1u); })))
+        repaint(getWidth() - 198, meterTop, 190, graph.getHeight());
 }
 void ClipEditor::displaySettings()
 {
@@ -990,17 +1002,20 @@ void ClipEditor::displaySettings()
 }
 bool ClipEditor::keyPressed(const juce::KeyPress &k)
 {
-    if (k.getModifiers().isCommandDown() && k.getKeyCode() == 'Z')
-    {
-        for (auto &c : controls)
-            c->finish();
-        if (k.getModifiers().isShiftDown())
-            processor.undo.redo();
-        else
+    return adi::handleUndoRedoShortcut(k,
+        [this]
+        {
+            for (auto &c : controls)
+                c->finish();
+            processor.state.copyState();
             processor.undo.undo();
-        return true;
-    }
-    return false;
+        },
+        [this]
+        {
+            for (auto &c : controls)
+                c->finish();
+            processor.undo.redo();
+        });
 }
 void ClipEditor::choosePreset(bool writing)
 {

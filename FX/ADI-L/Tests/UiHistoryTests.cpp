@@ -575,6 +575,47 @@ void loudnessPanelAndMeterReadouts()
               "Clicking gain-reduction readout preserves loudness");
     }
 }
+
+void suiteBasics()
+{
+    auto processor = std::make_unique<ADILAudioProcessor>();
+    processor->history.setValue(processor->parameter(adil::outputLock), 0.0f);
+    processor->history.clear();
+    auto editor = std::make_unique<ADILAudioProcessorEditor>(*processor);
+    check(editor->getWantsKeyboardFocus(), "ADI-L editor wants keyboard focus");
+    processor->history.setValue(processor->parameter(adil::gain), 7.5f);
+    check(editor->keyPressed(juce::KeyPress('z', juce::ModifierKeys::commandModifier, 0))
+          && std::abs(processor->value(adil::gain)) < 0.001f,
+          "ADI-L Ctrl/Cmd+Z undoes edit");
+    check(editor->keyPressed(juce::KeyPress('Z', juce::ModifierKeys::commandModifier | juce::ModifierKeys::shiftModifier, 0))
+          && std::abs(processor->value(adil::gain) - 7.5f) < 0.001f,
+          "ADI-L Ctrl/Cmd+Shift+Z redoes edit");
+    auto& gainSlider = sliderFor(*editor, "inputGain");
+    const auto now = juce::Time::getCurrentTime();
+    const auto centre = gainSlider.getLocalBounds().getCentre().toFloat();
+    gainSlider.mouseDown(juce::MouseEvent(juce::Desktop::getInstance().getMainMouseSource(), centre,
+        juce::ModifierKeys(juce::ModifierKeys::commandModifier | juce::ModifierKeys::leftButtonModifier),
+        1.f, 0.f, 0.f, 0.f, 0.f, &gainSlider, &gainSlider, now, centre, now, 1, false));
+    check(std::abs(processor->value(adil::gain)) < 0.001f, "ADI-L Ctrl/Cmd+click resets knob to default");
+
+    processor->history.setValue(processor->parameter(adil::gain), 4.0f);
+    processor->selectComparison(true);
+    processor->history.setValue(processor->parameter(adil::gain), 9.0f);
+    editor.reset();
+    editor = std::make_unique<ADILAudioProcessorEditor>(*processor);
+    check(processor->secondComparisonSelected() && std::abs(processor->value(adil::gain) - 9.0f) < 0.001f,
+          "ADI-L active slot B survives editor close/reopen");
+    juce::MemoryBlock saved;
+    processor->getStateInformation(saved);
+    ADILAudioProcessor restored;
+    check(restored.restoreState(saved.getData(), static_cast<int>(saved.getSize())),
+          "ADI-L state with A/B restores");
+    check(restored.secondComparisonSelected() && std::abs(restored.value(adil::gain) - 9.0f) < 0.001f,
+          "ADI-L restored state retains slot B");
+    restored.selectComparison(false);
+    check(std::abs(restored.value(adil::gain) - 4.0f) < 0.001f,
+          "ADI-L restored state retains slot A");
+}
 }
 
 bool runUiHistoryTests()
@@ -586,7 +627,8 @@ bool runUiHistoryTests()
         {"comparison transactions", comparisonTransactions},
         {"restore gesture boundary", restoreGestureBoundary}, {"automation wheel rebasing", automationRebasesWheel},
         {"readout zero normalization", displayZeroNormalization}, {"deferred restore lifetime", deferredRestoreLifetime},
-        {"loudness panel and meter readouts", loudnessPanelAndMeterReadouts}})
+        {"loudness panel and meter readouts", loudnessPanelAndMeterReadouts},
+        {"suite basics", suiteBasics}})
     {
         try { test(); std::cout << "PASS " << name << '\n'; }
         catch (const AsyncDispatchUnavailable&) { std::cout << "SKIP " << name << ": no bounded message pump on this platform\n"; }

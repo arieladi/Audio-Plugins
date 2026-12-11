@@ -8,6 +8,7 @@ class StillLookAndFeel final : public juce::LookAndFeel_V4
 {
 public:
     StillLookAndFeel();
+    juce::Label* createSliderTextBox(juce::Slider&) override;
     juce::Slider::SliderLayout getSliderLayout(juce::Slider&) override;
     void drawButtonText(juce::Graphics&, juce::TextButton&, bool highlighted, bool down) override;
     void drawRotarySlider(juce::Graphics& graphics, int left, int top, int width, int height,
@@ -125,12 +126,16 @@ public:
     ~StillAudioProcessorEditor() override;
     void paint(juce::Graphics& graphics) override;
     void resized() override;
+    bool keyPressed(const juce::KeyPress& key) override;
+    void mouseDown(const juce::MouseEvent& event) override;
 
 private:
     void timerCallback() override;
     void selectNode(int node);
     void changeListenerCallback(juce::ChangeBroadcaster*) override;
     void updateHistoryButtons();
+    void updateComparisonButtons();
+    juce::Rectangle<int> scaledLogicalRect(float x, float y, float w, float h) const;
     void refreshPresets(const juce::File& selected = {});
     void applyPreset(const StillPresetStore::Preset& preset);
     void choosePresetFile(bool save);
@@ -163,6 +168,9 @@ private:
     juce::TextButton bypass { "BYPASS" };
     juce::TextButton power { "Power" };
     juce::TextButton delta { "DIFF" };
+    juce::TextButton slotA { "A" };
+    juce::TextButton slotB { "B" };
+    juce::TextButton copySlot { "A > B" };
     juce::TextButton undo { "UNDO" };
     juce::TextButton redo { "REDO" };
     juce::ComboBox presetBrowser;
@@ -179,6 +187,7 @@ private:
     StillToggleAttachment deltaAttachment;
     StillToggleAttachment powerAttachment;
     int lastMeterPixels = -1;
+    int lastHeldMeterPixels = -1;
     int lastReductionTenths = -1;
     int selectedNode = 3;
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(StillAudioProcessorEditor)

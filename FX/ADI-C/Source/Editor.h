@@ -10,6 +10,7 @@ public:
   void resized() override;
   void paint(juce::Graphics &) override;
   void visibilityChanged() override;
+  bool keyPressed(const juce::KeyPress &) override;
 
 private:
   struct Theme;
@@ -34,8 +35,6 @@ private:
       options{"Options"};
   juce::Array<juce::File> presetFiles;
   std::unique_ptr<juce::FileChooser> chooser;
-  std::array<juce::MemoryBlock, 2> snapshots;
-  int selectedSlot = 0;
   juce::Rectangle<int> titleBounds, footerBounds, controlsBounds;
   juce::Rectangle<int> keyBounds;
   juce::String statusMessage, footerText;

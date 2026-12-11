@@ -1,6 +1,8 @@
 #include "PluginEditor.h"
 #include "../../../Shared/DecimalFloat.h"
 #include "ControlInteraction.h"
+#include "../../../Shared/KnobReset.h"
+#include "../../../Shared/UndoShortcut.h"
 #include <algorithm>
 #include <charconv>
 #include <cmath>
@@ -331,7 +333,7 @@ class ADILAudioProcessorEditor::Control final : public juce::Component
         {
             endWheel();
             if (event.mods.isPopupMenu()) { if (context) context(); }
-            else if (event.mods.isCommandDown()) { if (reset) reset(); }
+            else if (adi::isCommandResetClick(event)) { if (reset) reset(); }
             else
             {
                 lastDrag = event.position;
@@ -357,7 +359,7 @@ class ADILAudioProcessorEditor::Control final : public juce::Component
         }
         void mouseDoubleClick(const juce::MouseEvent& event) override
         {
-            if (event.mods.isPopupMenu() || event.mods.isCommandDown()) return;
+            if (event.mods.isPopupMenu() || adi::isCommandResetClick(event)) return;
             mouseUp(event);
             showTextBox();
         }
@@ -910,12 +912,8 @@ bool ADILAudioProcessorEditor::keyPressed(const juce::KeyPress& key)
         processor.cancelMidiLearn();
         return true;
     }
-    if (key.getModifiers().isCommandDown() && (key.getKeyCode() == 'Z' || key.getKeyCode() == 'z'))
-    {
-        if (key.getModifiers().isShiftDown()) processor.history.redo();
-        else processor.history.undo();
+    if (adi::handleUndoRedoShortcut(key, processor.history))
         return true;
-    }
     return false;
 }
 

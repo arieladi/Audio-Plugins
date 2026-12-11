@@ -11,6 +11,7 @@ public:
     void resized() override;
     void visibilityChanged() override;
     void paint(juce::Graphics&) override;
+    bool keyPressed(const juce::KeyPress&) override;
 private:
     struct Theme;
     struct Field;
@@ -22,8 +23,6 @@ private:
     std::unique_ptr<Graph> graph;
     std::unique_ptr<KeyFilter> keyFilter;
     std::array<juce::TextButton,6> styleButtons;
-    std::array<juce::MemoryBlock,2> snapshots;
-    int selectedSlot=0;
     juce::TextButton previous {"<"}, next {">"}, save {"Save"}, slotA {"A"}, slotB {"B"}, copy {"Copy A to B"},
                      undoButton {"Undo"}, redoButton {"Redo"}, options {"Options"}, sideFold {"Side chain"};
     juce::ComboBox presets;

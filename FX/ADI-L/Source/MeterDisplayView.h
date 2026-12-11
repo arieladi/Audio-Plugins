@@ -1,5 +1,6 @@
 // Original display implementation. Audio processing is independent of this view.
 #include "DisplayHistory.h"
+#include "../../../Shared/PeakReadoutReset.h"
 
 class ADILAudioProcessorEditor::MeterDisplay final : public juce::Component
 {
@@ -315,16 +316,10 @@ private:
     }
     void mouseDown(const juce::MouseEvent& event) override
     {
-        if (channels.withWidth(40).withHeight(16).contains(event.getPosition()))
+        if (adi::handlePeakReadoutClick(event,
+                adi::peakReadoutZone(channels.withWidth(40).withHeight(16), [&] { processor.resetPeakHold(); }),
+                adi::peakReadoutZone(channels.withTrimmedLeft(40).withHeight(16), [&] { processor.resetGainReductionHold(); })))
         {
-            processor.resetPeakHold();
-            snapshot = processor.meters();
-            repaint(channels);
-            return;
-        }
-        if (channels.withTrimmedLeft(40).withHeight(16).contains(event.getPosition()))
-        {
-            processor.resetGainReductionHold();
             snapshot = processor.meters();
             repaint(channels);
             return;

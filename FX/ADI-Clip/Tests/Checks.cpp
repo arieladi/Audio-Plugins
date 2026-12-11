@@ -627,9 +627,82 @@ int main(int argc, char **argv)
             observed.displayMode=3;observed.displayScale=4;juce::MemoryBlock state;observed.getStateInformation(state);baseline.setStateInformation(state.getData(),int(state.getSize()));
             check(baseline.displayMode==3 && baseline.displayScale==4,"waveform preferences restore");
         }
-        std::cout << "Audio/latency/state, mono, loudness/target, invalid entry, linked gestures and "
-                     "peer-free component "
-                     "bounds passed\n";
+        {
+            // Suite basics: Ctrl/Cmd+Z (lowercase/uppercase) + Shift+Z, Ctrl/Cmd+click knob reset,
+            // stopped peak readout click reset, and A/B persistence across close/reopen & state save/restore.
+            ClipProcessor model;
+            model.prepareToPlay(48000, 256);
+            auto editor = std::unique_ptr<juce::AudioProcessorEditor>(model.createEditor());
+            check(editor->getWantsKeyboardFocus(), "ADI-Clip editor wants keyboard focus");
+            editor->setSize(1080, 720);
+            auto* inputControl = dynamic_cast<ClipControl*>(editor->getChildComponent(adiclip::input));
+            ClipSlider* inputSlider = nullptr;
+            for (auto* child : inputControl->getChildren())
+                if (auto* s = dynamic_cast<ClipSlider*>(child)) inputSlider = s;
+            check(inputSlider != nullptr, "ADI-Clip input slider exists");
+            model.state.copyState();
+            model.undo.clearUndoHistory();
+            inputSlider->onDragStart();
+            inputSlider->setValue(6.0, juce::sendNotificationSync);
+            inputSlider->onDragEnd();
+            check(std::abs(model.values()[adiclip::input] - 6.f) < .001f, "ADI-Clip input edited");
+            check(editor->keyPressed(juce::KeyPress('z', juce::ModifierKeys::commandModifier, 0))
+                  && std::abs(model.values()[adiclip::input]) < .001f,
+                  "ADI-Clip Ctrl/Cmd+z undoes edit");
+            check(editor->keyPressed(juce::KeyPress('z', juce::ModifierKeys::commandModifier | juce::ModifierKeys::shiftModifier, 0))
+                  && std::abs(model.values()[adiclip::input] - 6.f) < .001f,
+                  "ADI-Clip Ctrl/Cmd+Shift+z redoes edit");
+            const auto now = juce::Time::getCurrentTime();
+            const auto centre = inputSlider->getLocalBounds().getCentre().toFloat();
+            Gestures resetGestures;
+            model.parameter(adiclip::input).addListener(&resetGestures);
+            inputSlider->mouseDown(juce::MouseEvent(juce::Desktop::getInstance().getMainMouseSource(), centre,
+                juce::ModifierKeys(juce::ModifierKeys::commandModifier | juce::ModifierKeys::leftButtonModifier),
+                1.f, 0.f, 0.f, 0.f, 0.f, inputSlider, inputSlider, now, centre, now, 1, false));
+            inputSlider->mouseUp(juce::MouseEvent(juce::Desktop::getInstance().getMainMouseSource(), centre,
+                juce::ModifierKeys(juce::ModifierKeys::commandModifier),
+                1.f, 0.f, 0.f, 0.f, 0.f, inputSlider, inputSlider, now, centre, now, 1, false));
+            model.parameter(adiclip::input).removeListener(&resetGestures);
+            check(std::abs(model.values()[adiclip::input]) < .001f
+                  && resetGestures.starts == 1 && resetGestures.ends == 1,
+                  "ADI-Clip Ctrl/Cmd+click resets knob to default with balanced host gesture");
+
+            // Clicking meter peak readout resets peakHold immediately even while stopped.
+            juce::AudioBuffer<float> hot(2, 256);
+            juce::MidiBuffer midiEvents;
+            for (int c = 0; c < 2; ++c)
+                for (int i = 0; i < 256; ++i)
+                    hot.setSample(c, i, .75f * std::sin(float(i) * .1f));
+            model.processBlock(hot, midiEvents);
+            check(model.peakHold[0].load() > .5f, "ADI-Clip peak hold populated");
+            const juce::Point<float> peakClick(float(editor->getWidth() - 100), 86.f);
+            editor->mouseDown(juce::MouseEvent(juce::Desktop::getInstance().getMainMouseSource(), peakClick,
+                juce::ModifierKeys(juce::ModifierKeys::leftButtonModifier),
+                1.f, 0.f, 0.f, 0.f, 0.f, editor.get(), editor.get(), now, peakClick, now, 1, false));
+            check(model.peakHold[0].load() == 0.f && model.peakHold[1].load() == 0.f,
+                  "ADI-Clip clicking peak readout resets held peak immediately while stopped");
+
+            // A/B slots persist across editor close/reopen and state save/restore.
+            model.setValue(adiclip::input, 4.f);
+            model.comparison(true);
+            model.setValue(adiclip::input, 8.f);
+            editor.reset();
+            editor.reset(model.createEditor());
+            check(model.comparisonB() && std::abs(model.values()[adiclip::input] - 8.f) < .001f,
+                  "ADI-Clip active slot B survives editor close/reopen");
+            juce::MemoryBlock saved;
+            model.getStateInformation(saved);
+            ClipProcessor restored;
+            check(restored.restoreState(saved.getData(), static_cast<int>(saved.getSize())),
+                  "ADI-Clip state with A/B restores");
+            check(restored.comparisonB() && std::abs(restored.values()[adiclip::input] - 8.f) < .001f,
+                  "ADI-Clip restored state retains slot B");
+            restored.comparison(false);
+            check(std::abs(restored.values()[adiclip::input] - 4.f) < .001f,
+                  "ADI-Clip restored state retains slot A");
+        }
+        std::cout << "Audio/latency/state, mono, loudness/target, invalid entry, linked gestures, "
+                     "suite basics and peer-free component bounds passed\n";
         return 0;
     }
     catch (const std::exception &e)
