@@ -1,6 +1,7 @@
 #include <chrono>
 #include "Editor.h"
 #include <iostream>
+#include <memory>
 #include <stdexcept>
 static void check(bool b, const char *message)
 {
@@ -18,7 +19,8 @@ static void testLargeHostBlockHistory()
 {
     for (const int hz:{44100,48000,88200,96000,176400,192000,352800,384000,705600,768000})
     {
-        ClipProcessor model;
+        auto modelPtr = std::make_unique<ClipProcessor>();
+        auto& model = *modelPtr;
         model.prepareToPlay(hz,32);
         model.displayTelemetry->enable(true);
         const int bucket=juce::roundToInt(hz*.002);
@@ -79,7 +81,10 @@ static void testPlaybackQuality()
                       "manual playback retains selected factor");
             }
         }
-    ClipProcessor capped, fixed;
+    auto cappedPtr = std::make_unique<ClipProcessor>();
+    auto fixedPtr = std::make_unique<ClipProcessor>();
+    auto& capped = *cappedPtr;
+    auto& fixed = *fixedPtr;
     juce::MidiBuffer events;
     for (auto* p : {&capped, &fixed})
     {
@@ -123,7 +128,8 @@ static void testPlaybackQuality()
 
 static void testCrossoverStrip()
 {
-    ClipProcessor processor;
+    auto processorPtr = std::make_unique<ClipProcessor>();
+    auto& processor = *processorPtr;
     processor.setValue(adiclip::multi, 1);
     processor.setValue(adiclip::mid, 200.f);
     std::unique_ptr<juce::AudioProcessorEditor> editor(processor.createEditor());
@@ -170,7 +176,7 @@ int main(int argc, char **argv)
                 double totals[2]{};unsigned long long samples[2]{};
                 for(int pair=0;pair<4;++pair)for(int step=0;step<2;++step)
                 {
-                    const int on=(pair+step)%2;ClipProcessor p;p.prepareToPlay(rate,256);p.displayTelemetry->enable(on!=0);
+                    const int on=(pair+step)%2;auto pPtr=std::make_unique<ClipProcessor>();auto& p=*pPtr;p.prepareToPlay(rate,256);p.displayTelemetry->enable(on!=0);
                     juce::AudioBuffer<float> audio(2,256);juce::MidiBuffer midi;
                     for(int block=0;block<rate*16/256;++block)
                     {
@@ -190,7 +196,8 @@ int main(int argc, char **argv)
         testColourStageBoundaries();
         testCrossoverStrip();
         {
-            ClipProcessor model;
+            auto modelPtr = std::make_unique<ClipProcessor>();
+            auto& model = *modelPtr;
             const auto initialSize = model.editorSize;
             model.setValue(adiclip::multi, 1);
             auto makeEditor = [&]
@@ -208,7 +215,8 @@ int main(int argc, char **argv)
             check(editor->getWidth() == 1000 && editor->getHeight() == 600, "remember size on reopen");
             juce::MemoryBlock saved;
             model.getStateInformation(saved);
-            ClipProcessor restored;
+            auto restoredPtr = std::make_unique<ClipProcessor>();
+            auto& restored = *restoredPtr;
             restored.setStateInformation(saved.getData(), (int)saved.getSize());
             std::unique_ptr<juce::AudioProcessorEditor> restoredEditor(restored.createEditor());
             check(restoredEditor->getWidth() == 1000 && restoredEditor->getHeight() == 600,
@@ -285,7 +293,8 @@ int main(int argc, char **argv)
         }
         if (argc > 1 && juce::String(argv[1]) == "--profile-paint")
         {
-            ClipProcessor model;
+            auto modelPtr = std::make_unique<ClipProcessor>();
+            auto& model = *modelPtr;
             model.prepareToPlay(48000,256);
             std::unique_ptr<juce::AudioProcessorEditor> editor(model.createEditor());
             check(editor->getPeer() == nullptr, "paint profile must not create a native window");
@@ -318,7 +327,8 @@ int main(int argc, char **argv)
             }
             return 0;
         }
-        ClipProcessor p;
+        auto pPtr = std::make_unique<ClipProcessor>();
+        auto& p = *pPtr;
         p.setValue(adiclip::online, 0);
         p.setValue(adiclip::guard, 0);
         p.prepareToPlay(48000, 256);
@@ -367,9 +377,12 @@ int main(int argc, char **argv)
         p.setValue(adiclip::input, 7.3f);
         juce::MemoryBlock state;
         p.getStateInformation(state);
-        ClipProcessor restored;
-        restored.setStateInformation(state.getData(), (int)state.getSize());
-        check(std::abs(restored.values()[adiclip::input] - 7.3f) < .001f, "state gain restore");
+        {
+            auto restoredPtr = std::make_unique<ClipProcessor>();
+            auto& restored = *restoredPtr;
+            restored.setStateInformation(state.getData(), (int)state.getSize());
+            check(std::abs(restored.values()[adiclip::input] - 7.3f) < .001f, "state gain restore");
+        }
         p.setValue(adiclip::multi, 1);
         p.setValue(adiclip::bypass, 1);
         for (int block = 0; block < 30; ++block)
@@ -406,7 +419,10 @@ int main(int argc, char **argv)
             // Re-prepare and in-place quality switching must carry identical histories.
             for (bool four : {false, true})
             {
-                adiclip::Engine prepared, switched;
+                auto preparedPtr = std::make_unique<adiclip::Engine>();
+                auto switchedPtr = std::make_unique<adiclip::Engine>();
+                auto& prepared = *preparedPtr;
+                auto& switched = *switchedPtr;
                 auto values = adiclip::defaults();
                 values[adiclip::online] = 0;
                 values[adiclip::offline] = 2;
@@ -443,7 +459,8 @@ int main(int argc, char **argv)
             }
         }
         {
-            ClipProcessor model;
+            auto modelPtr = std::make_unique<ClipProcessor>();
+            auto& model = *modelPtr;
             for (auto test : {std::pair<int, const char *>{adiclip::mix, "12.35"},
                               {adiclip::threshold, "-12.25"},
                               {adiclip::ceiling, "-0.05"}})
@@ -465,7 +482,8 @@ int main(int argc, char **argv)
             }
         }
         {
-            ClipProcessor mono;
+            auto monoPtr = std::make_unique<ClipProcessor>();
+            auto& mono = *monoPtr;
             auto l = mono.getBusesLayout();
             l.inputBuses.set(0, juce::AudioChannelSet::mono());
             l.outputBuses.set(0, juce::AudioChannelSet::mono());
@@ -482,7 +500,8 @@ int main(int argc, char **argv)
             }
         }
         {
-            ClipProcessor model;
+            auto modelPtr = std::make_unique<ClipProcessor>();
+            auto& model = *modelPtr;
             ClipControl control(model, adiclip::input);
             ClipSlider *slider = nullptr;
             for (auto *child : control.getChildren())
@@ -508,7 +527,8 @@ int main(int argc, char **argv)
             model.parameter(adiclip::input).removeListener(&gestures);
         }
         {
-            ClipProcessor model;
+            auto modelPtr = std::make_unique<ClipProcessor>();
+            auto& model = *modelPtr;
             model.setValue(adiclip::link, 1);
             Gestures gestures;
             model.parameter(adiclip::input).addListener(&gestures);
@@ -592,7 +612,8 @@ int main(int argc, char **argv)
                 meter.reset();
                 check(meter.integrated == adiclip::Loudness::silence, "loudness reset");
             }
-            ClipProcessor model;
+            auto modelPtr = std::make_unique<ClipProcessor>();
+            auto& model = *modelPtr;
             Gestures gestures;
             model.parameter(adiclip::ceiling).addListener(&gestures);
             check(!model.applyLoudnessTarget(), "no target adjustment before a measurement");
@@ -607,7 +628,10 @@ int main(int argc, char **argv)
         }
         for(int mode=0;mode<8;++mode) for(int bands=0;bands<2;++bands)
         {
-            ClipProcessor baseline,observed;
+            auto baselinePtr = std::make_unique<ClipProcessor>();
+            auto observedPtr = std::make_unique<ClipProcessor>();
+            auto& baseline = *baselinePtr;
+            auto& observed = *observedPtr;
             for(auto* processor:{&baseline,&observed})
             {
                 processor->setValue(adiclip::mode,float(mode));processor->setValue(adiclip::multi,float(bands));
@@ -630,7 +654,8 @@ int main(int argc, char **argv)
         {
             // Suite basics: Ctrl/Cmd+Z (lowercase/uppercase) + Shift+Z, Ctrl/Cmd+click knob reset,
             // stopped peak readout click reset, and A/B persistence across close/reopen & state save/restore.
-            ClipProcessor model;
+            auto modelPtr = std::make_unique<ClipProcessor>();
+            auto& model = *modelPtr;
             model.prepareToPlay(48000, 256);
             auto editor = std::unique_ptr<juce::AudioProcessorEditor>(model.createEditor());
             check(editor->getWantsKeyboardFocus(), "ADI-Clip editor wants keyboard focus");
@@ -692,7 +717,8 @@ int main(int argc, char **argv)
                   "ADI-Clip active slot B survives editor close/reopen");
             juce::MemoryBlock saved;
             model.getStateInformation(saved);
-            ClipProcessor restored;
+            auto restoredPtr = std::make_unique<ClipProcessor>();
+            auto& restored = *restoredPtr;
             check(restored.restoreState(saved.getData(), static_cast<int>(saved.getSize())),
                   "ADI-Clip state with A/B restores");
             check(restored.comparisonB() && std::abs(restored.values()[adiclip::input] - 8.f) < .001f,
