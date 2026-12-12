@@ -24,7 +24,7 @@ public:
         rangeButton.onClick = [this] { rangeMenu(); };
         targetButton.onClick = [this] { targetMenu(); };
         pauseButton.onClick = [this] { set(adil::loudnessRecording, processor.value(adil::loudnessRecording) < .5f ? 1.f : 0.f); };
-        clearButton.onClick = [this] { processor.resetLoudness(); };
+        clearButton.onClick = [this] { processor.resetLoudness(); snapshot = processor.meters(); repaint(loudArea); };
     }
     ~MeterDisplay() override { processor.enableDisplayHistory(false); }
     bool processingFailed() const noexcept { return snapshot.processingError; }
