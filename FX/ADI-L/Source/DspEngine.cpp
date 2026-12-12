@@ -662,7 +662,16 @@ void DspEngine::setMeteringOptions(bool truePeak, bool paused) noexcept
 }
 void DspEngine::resetMeters() noexcept { implementation->clearMeters.store(true, std::memory_order_release); }
 void DspEngine::setLoudnessRecording(bool recording) noexcept { implementation->loudnessRecording.store(recording, std::memory_order_relaxed); }
-void DspEngine::resetLoudness() noexcept { implementation->clearLoudness.store(true, std::memory_order_release); }
+void DspEngine::resetLoudness() noexcept
+{
+    implementation->clearLoudness.store(true, std::memory_order_release);
+    implementation->published.momentary.store(-160.0f, std::memory_order_relaxed);
+    implementation->published.shortTerm.store(-160.0f, std::memory_order_relaxed);
+    implementation->published.integrated.store(-160.0f, std::memory_order_relaxed);
+    implementation->published.range.store(0.0f, std::memory_order_relaxed);
+    implementation->published.maxMomentary.store(-160.0f, std::memory_order_relaxed);
+    implementation->published.maxShortTerm.store(-160.0f, std::memory_order_relaxed);
+}
 void DspEngine::resetPeakHold() noexcept
 {
     implementation->clearPeakHold.store(true, std::memory_order_release);

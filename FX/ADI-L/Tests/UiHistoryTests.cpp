@@ -573,6 +573,28 @@ void loudnessPanelAndMeterReadouts()
               "Clicking gain-reduction readout resets held gain reduction");
         check(afterGrClick.loudnessRange > 1.0f,
               "Clicking gain-reduction readout preserves loudness");
+
+        // Clicking Reset (R) on the loudness panel while transport is stopped clears I, LRA, Max M, and Max S immediately.
+        auto* clearButton = dynamic_cast<juce::Button*>(display->findChildWithID("clearLoudness"));
+        check(clearButton != nullptr && clearButton->onClick != nullptr, "Loudness reset button exists");
+        const auto beforeLoudResetImage = renderDisplay(*display);
+        clearButton->onClick();
+        const auto afterLoudClick = processor->meters();
+        check(afterLoudClick.momentaryLUFS <= -159.0f && afterLoudClick.shortTermLUFS <= -159.0f
+              && afterLoudClick.integratedLUFS <= -159.0f && afterLoudClick.loudnessRange == 0.0f
+              && afterLoudClick.maxMomentaryLUFS <= -159.0f && afterLoudClick.maxShortTermLUFS <= -159.0f,
+              "Clicking loudness reset clears I, LRA, Max M, and Max S immediately while transport is stopped");
+        const auto afterLoudResetImage = renderDisplay(*display);
+        bool loudPixelsChanged = false;
+        const auto readoutsRect = loudArea.withTop(loudArea.getBottom() - 76).withBottom(loudArea.getBottom() - 26);
+        for (int y = readoutsRect.getY(); y < readoutsRect.getBottom() && !loudPixelsChanged; ++y)
+            for (int x = readoutsRect.getX(); x < readoutsRect.getRight(); ++x)
+                if (beforeLoudResetImage.getPixelAt(x, y) != afterLoudResetImage.getPixelAt(x, y))
+                {
+                    loudPixelsChanged = true;
+                    break;
+                }
+        check(loudPixelsChanged, "Clicking loudness reset immediately updates painted loudness readouts while stopped");
     }
 }
 }
