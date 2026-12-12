@@ -1,5 +1,6 @@
 #include "../Source/Processor.h"
 #include <algorithm>
+#include <clocale>
 #include <cmath>
 #include <iostream>
 #include <stdexcept>
@@ -319,6 +320,58 @@ void verifySuiteBasics()
     juce::AudioProcessor::copyXmlToBinary(*xml, legacy);
     require(restored.restoreState(legacy.getData(), static_cast<int>(legacy.getSize())),
             "ADI-G legacy state without Comparison restores");
+
+    // Saved state with dot-decimal Comparison values must restore under comma-decimal LC_NUMERIC.
+    {
+        const char* current = std::setlocale(LC_NUMERIC, nullptr);
+        const std::string savedLocale = current ? std::string(current) : std::string("C");
+        bool commaActive = false;
+        for (const char* name : {"de_DE.UTF-8", "de_DE.utf8", "fr_FR.UTF-8", "fr_FR.utf8", "German_Germany.1252", "de-DE"})
+        {
+            if (std::setlocale(LC_NUMERIC, name) != nullptr)
+            {
+                const auto* conv = std::localeconv();
+                if (conv != nullptr && conv->decimal_point != nullptr && conv->decimal_point[0] == ',')
+                {
+                    commaActive = true;
+                    break;
+                }
+            }
+        }
+        if (commaActive)
+        {
+            Processor commaProc;
+            require(commaProc.restoreState(savedAb.getData(), static_cast<int>(savedAb.getSize())),
+                    "ADI-G restores saved Comparison state under comma-decimal LC_NUMERIC");
+            require(commaProc.activeComparisonSlot() == 1 &&
+                    std::abs(commaProc.state.getRawParameterValue(ids[threshold])->load() + 42.f) < .05f,
+                    "ADI-G comma-decimal restore keeps active slot B");
+            commaProc.selectComparisonSlot(0);
+            require(std::abs(commaProc.state.getRawParameterValue(ids[threshold])->load() + 30.f) < .05f,
+                    "ADI-G comma-decimal restore keeps inactive slot A");
+        }
+        std::setlocale(LC_NUMERIC, savedLocale.c_str());
+    }
+    // Undo/Redo after A/B switch must restore active slot and never destroy Slot B.
+    {
+        p.selectComparisonSlot(0);
+        p.selectComparisonSlot(1);
+        require(p.activeComparisonSlot() == 1 &&
+                std::abs(p.state.getRawParameterValue(ids[threshold])->load() + 42.f) < .05f,
+                "ADI-G switched A->B before Undo");
+        require(p.undo.undo(), "ADI-G undoes A/B switch");
+        require(p.activeComparisonSlot() == 0 &&
+                std::abs(p.state.getRawParameterValue(ids[threshold])->load() + 30.f) < .05f,
+                "ADI-G Undo after A->B restores active slot A and its value");
+        p.selectComparisonSlot(1);
+        require(p.activeComparisonSlot() == 1 &&
+                std::abs(p.state.getRawParameterValue(ids[threshold])->load() + 42.f) < .05f,
+                "ADI-G Slot B survives Undo after A->B");
+        require(p.undo.undo() && p.activeComparisonSlot() == 0 &&
+                p.undo.redo() && p.activeComparisonSlot() == 1 &&
+                std::abs(p.state.getRawParameterValue(ids[threshold])->load() + 42.f) < .05f,
+                "ADI-G Redo restores active slot B and its value");
+    }
 }
 }
 int main()

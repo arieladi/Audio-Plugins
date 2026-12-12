@@ -4,6 +4,7 @@
 #include "../Source/Engines/TriggerKey.h"
 #include "../Source/adi/mix/compressor/ControlMapping.hpp"
 #include <cmath>
+#include <clocale>
 #include <algorithm>
 #include <iostream>
 #include <set>
@@ -630,6 +631,55 @@ int main() {
             require(restoredAb.restoreState(legacy.getData(), static_cast<int>(legacy.getSize())),
                     "ADI-C legacy state without Comparison restores");
           }
+        }
+        // Saved state with dot-decimal Comparison values must restore under comma-decimal LC_NUMERIC.
+        {
+          const std::string savedLocale = []() {
+            const char* current = std::setlocale(LC_NUMERIC, nullptr);
+            return current ? std::string(current) : std::string("C");
+          }();
+          bool commaActive = false;
+          for (const char* name : {"de_DE.UTF-8", "de_DE.utf8", "fr_FR.UTF-8", "fr_FR.utf8", "German_Germany.1252", "de-DE"}) {
+            if (std::setlocale(LC_NUMERIC, name) != nullptr) {
+              const auto* conv = std::localeconv();
+              if (conv != nullptr && conv->decimal_point != nullptr && conv->decimal_point[0] == ',') {
+                commaActive = true;
+                break;
+              }
+            }
+          }
+          if (commaActive) {
+            adic::Processor commaProc;
+            require(commaProc.restoreState(savedAb.getData(), static_cast<int>(savedAb.getSize())),
+                    "ADI-C restores saved Comparison state under comma-decimal LC_NUMERIC");
+            require(commaProc.activeComparisonSlot() == 1 &&
+                    std::abs(commaProc.state.getRawParameterValue(adic::ids[adic::threshold])->load() + 42.f) < .05f,
+                    "ADI-C comma-decimal restore keeps active slot B");
+            commaProc.selectComparisonSlot(0);
+            require(std::abs(commaProc.state.getRawParameterValue(adic::ids[adic::threshold])->load() + 30.f) < .05f,
+                    "ADI-C comma-decimal restore keeps inactive slot A");
+          }
+          std::setlocale(LC_NUMERIC, savedLocale.c_str());
+        }
+        // Undo/Redo after A/B switch must restore active slot and never destroy Slot B.
+        {
+          basics.selectComparisonSlot(0);
+          basics.selectComparisonSlot(1);
+          require(basics.activeComparisonSlot() == 1 &&
+                  std::abs(basics.state.getRawParameterValue(adic::ids[adic::threshold])->load() + 42.f) < .05f,
+                  "ADI-C switched A->B before Undo");
+          require(basics.undo.undo(), "ADI-C undoes A/B switch");
+          require(basics.activeComparisonSlot() == 0 &&
+                  std::abs(basics.state.getRawParameterValue(adic::ids[adic::threshold])->load() + 30.f) < .05f,
+                  "ADI-C Undo after A->B restores active slot A and its value");
+          basics.selectComparisonSlot(1);
+          require(basics.activeComparisonSlot() == 1 &&
+                  std::abs(basics.state.getRawParameterValue(adic::ids[adic::threshold])->load() + 42.f) < .05f,
+                  "ADI-C Slot B survives Undo after A->B");
+          require(basics.undo.undo() && basics.activeComparisonSlot() == 0 &&
+                  basics.undo.redo() && basics.activeComparisonSlot() == 1 &&
+                  std::abs(basics.state.getRawParameterValue(adic::ids[adic::threshold])->load() + 42.f) < .05f,
+                  "ADI-C Redo restores active slot B and its value");
         }
       }
     }

@@ -700,6 +700,21 @@ int main(int argc, char **argv)
             restored.comparison(false);
             check(std::abs(restored.values()[adiclip::input] - 4.f) < .001f,
                   "ADI-Clip restored state retains slot A");
+
+            // Undo/Redo after A/B switch restores active slot and preserves Slot B.
+            model.comparison(false);
+            model.comparison(true);
+            check(model.comparisonB() && std::abs(model.values()[adiclip::input] - 8.f) < .001f,
+                  "ADI-Clip switched A->B before Undo");
+            check(model.undo.undo(), "ADI-Clip undoes A/B switch");
+            check(!model.comparisonB() && std::abs(model.values()[adiclip::input] - 4.f) < .001f,
+                  "ADI-Clip Undo after A->B restores active slot A and its value");
+            model.comparison(true);
+            check(model.comparisonB() && std::abs(model.values()[adiclip::input] - 8.f) < .001f,
+                  "ADI-Clip Slot B value survives Undo after A->B");
+            check(model.undo.undo() && !model.comparisonB() && model.undo.redo()
+                  && model.comparisonB() && std::abs(model.values()[adiclip::input] - 8.f) < .001f,
+                  "ADI-Clip Redo restores slot B and its value");
         }
         std::cout << "Audio/latency/state, mono, loudness/target, invalid entry, linked gestures, "
                      "suite basics and peer-free component bounds passed\n";

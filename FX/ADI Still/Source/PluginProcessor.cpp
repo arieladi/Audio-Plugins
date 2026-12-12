@@ -208,19 +208,26 @@ juce::AudioProcessorParameter* StillAudioProcessor::getBypassParameter() const {
 
 void StillAudioProcessor::selectComparisonSlot(int slot)
 {
-    comparison.selectSlot(slot, *this, [this, slot](const std::vector<float>& values)
+    const auto before = comparison;
+    auto after = comparison;
+    std::vector<float> values;
+    if (!after.switchSlot(slot, *this, values))
+        return;
+    comparison = after;
+    std::vector<juce::RangedAudioParameter*> targets;
+    const auto& params = getParameters();
+    targets.reserve(static_cast<size_t>(params.size()));
+    for (auto* parameter : params)
+        if (auto* ranged = dynamic_cast<juce::RangedAudioParameter*>(parameter))
+            targets.push_back(ranged);
+    auto gesture = history.begin(slot == 1 ? "Compare B" : "Compare A", targets);
+    const auto count = std::min(static_cast<size_t>(params.size()), values.size());
+    for (size_t index = 0; index < count; ++index)
+        if (auto* ranged = dynamic_cast<juce::RangedAudioParameter*>(params[static_cast<int>(index)]))
+            gesture->setValue(*ranged, ranged->convertFrom0to1(values[index]));
+    gesture->setStateChange([this, before, after](bool undo)
     {
-        std::vector<juce::RangedAudioParameter*> targets;
-        const auto& params = getParameters();
-        targets.reserve(static_cast<size_t>(params.size()));
-        for (auto* parameter : params)
-            if (auto* ranged = dynamic_cast<juce::RangedAudioParameter*>(parameter))
-                targets.push_back(ranged);
-        auto gesture = history.begin(slot == 1 ? "Compare B" : "Compare A", targets);
-        const auto count = std::min(static_cast<size_t>(params.size()), values.size());
-        for (size_t index = 0; index < count; ++index)
-            if (auto* ranged = dynamic_cast<juce::RangedAudioParameter*>(params[static_cast<int>(index)]))
-                gesture->setValue(*ranged, ranged->convertFrom0to1(values[index]));
+        comparison = undo ? before : after;
     });
 }
 

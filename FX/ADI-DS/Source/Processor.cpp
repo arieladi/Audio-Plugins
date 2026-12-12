@@ -205,9 +205,7 @@ void Processor::processBlockBypassed(juce::AudioBuffer<float> &b,
   process(b, m, true);
 }
 void Processor::selectComparisonSlot(int slot) {
-  comparison.selectSlot(slot, *this, [this](const std::vector<float> &values) {
-    adi::ParameterComparisonSlots::applyToState(*this, state, undo, values);
-  });
+  comparison.selectSlotWithUndo(slot, *this, state, undo);
 }
 void Processor::getStateInformation(juce::MemoryBlock &data) {
   auto tree = state.copyState();

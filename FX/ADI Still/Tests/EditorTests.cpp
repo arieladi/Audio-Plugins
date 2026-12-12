@@ -1,5 +1,6 @@
 #include "PluginEditor.h"
 
+#include <clocale>
 #include <cmath>
 #include <iostream>
 #include <map>
@@ -547,6 +548,58 @@ void runStillEditorTests()
         juce::AudioProcessor::copyXmlToBinary(*xml, legacy);
         requireEditor(restored.restoreState(legacy.getData(), static_cast<int>(legacy.getSize())),
                       "ADI Still legacy state without Comparison restores");
+
+        // Saved state with dot-decimal Comparison values must restore under comma-decimal LC_NUMERIC.
+        {
+            const char* current = std::setlocale(LC_NUMERIC, nullptr);
+            const std::string savedLocale = current ? std::string(current) : std::string("C");
+            bool commaActive = false;
+            for (const char* name : {"de_DE.UTF-8", "de_DE.utf8", "fr_FR.UTF-8", "fr_FR.utf8", "German_Germany.1252", "de-DE"})
+            {
+                if (std::setlocale(LC_NUMERIC, name) != nullptr)
+                {
+                    const auto* conv = std::localeconv();
+                    if (conv != nullptr && conv->decimal_point != nullptr && conv->decimal_point[0] == ',')
+                    {
+                        commaActive = true;
+                        break;
+                    }
+                }
+            }
+            if (commaActive)
+            {
+                StillAudioProcessor commaProc;
+                requireEditor(commaProc.restoreState(savedAb.getData(), static_cast<int>(savedAb.getSize())),
+                              "ADI Still restores saved Comparison state under comma-decimal LC_NUMERIC");
+                requireEditor(commaProc.activeComparisonSlot() == 1
+                              && std::abs(parameterValue(commaProc, "depth") - 14.0f) < 0.01f,
+                              "ADI Still comma-decimal restore keeps active slot B");
+                commaProc.selectComparisonSlot(0);
+                requireEditor(std::abs(parameterValue(commaProc, "depth") - 7.0f) < 0.01f,
+                              "ADI Still comma-decimal restore keeps inactive slot A");
+            }
+            std::setlocale(LC_NUMERIC, savedLocale.c_str());
+        }
+        // Undo/Redo after A/B switch must restore active slot and never destroy Slot B.
+        {
+            stillProc->selectComparisonSlot(0);
+            stillProc->selectComparisonSlot(1);
+            requireEditor(stillProc->activeComparisonSlot() == 1
+                          && std::abs(parameterValue(*stillProc, "depth") - 14.0f) < 0.01f,
+                          "ADI Still switched A->B before Undo");
+            requireEditor(stillProc->history.undo(), "ADI Still undoes A/B switch");
+            requireEditor(stillProc->activeComparisonSlot() == 0
+                          && std::abs(parameterValue(*stillProc, "depth") - 7.0f) < 0.01f,
+                          "ADI Still Undo after A->B restores active slot A and its value");
+            stillProc->selectComparisonSlot(1);
+            requireEditor(stillProc->activeComparisonSlot() == 1
+                          && std::abs(parameterValue(*stillProc, "depth") - 14.0f) < 0.01f,
+                          "ADI Still Slot B survives Undo after A->B");
+            requireEditor(stillProc->history.undo() && stillProc->activeComparisonSlot() == 0
+                          && stillProc->history.redo() && stillProc->activeComparisonSlot() == 1
+                          && std::abs(parameterValue(*stillProc, "depth") - 14.0f) < 0.01f,
+                          "ADI Still Redo restores active slot B and its value");
+        }
         std::cout << "PASS suite basics (shortcuts, knob reset, meter reset, A/B persistence)\n";
     }
 }

@@ -411,9 +411,7 @@ float Processor::keyResponseDb(float hz,int placement) const noexcept {
 }
 void Processor::selectComparisonSlot(int slot)
 {
-    comparison.selectSlot(slot, *this, [this](const std::vector<float>& values) {
-        adi::ParameterComparisonSlots::applyToState(*this, state, undo, values);
-    });
+    comparison.selectSlotWithUndo(slot, *this, state, undo);
 }
 void Processor::getStateInformation(juce::MemoryBlock& data)
 {

@@ -1,11 +1,12 @@
 #pragma once
 
+#include "DecimalFloat.h"
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstddef>
-#include <cstdlib>
+#include <utility>
 #include <vector>
 
 namespace adi
@@ -59,6 +60,34 @@ private:
     bool second = false;
 };
 
+// UndoableAction keeping ComparisonBank active slot and stored snapshots in sync on Undo/Redo.
+template <typename Bank>
+class ComparisonBankUndoAction final : public juce::UndoableAction
+{
+public:
+    ComparisonBankUndoAction(Bank& target, Bank beforeState, Bank afterState)
+        : bank(target), before(std::move(beforeState)), after(std::move(afterState)) {}
+
+    bool perform() override
+    {
+        bank = after;
+        return true;
+    }
+
+    bool undo() override
+    {
+        bank = before;
+        return true;
+    }
+
+    int getSizeInUnits() override { return 1; }
+
+private:
+    Bank& bank;
+    Bank before;
+    Bank after;
+};
+
 // Processor-owned A/B parameter slots with ValueTree state persistence.
 class ParameterComparisonSlots
 {
@@ -108,14 +137,38 @@ public:
         bank.copyToInactive(capture(processor));
     }
 
+    bool switchSlot(int targetSlot, const juce::AudioProcessor& processor, std::vector<float>& targetValues)
+    {
+        ensureSized(processor);
+        return bank.switchSlot(targetSlot == 1, capture(processor), targetValues);
+    }
+
     template <typename ApplyFn>
     bool selectSlot(int targetSlot, const juce::AudioProcessor& processor, ApplyFn&& apply)
     {
-        ensureSized(processor);
         std::vector<float> targetValues;
-        if (!bank.switchSlot(targetSlot == 1, capture(processor), targetValues))
+        if (!switchSlot(targetSlot, processor, targetValues))
             return false;
         apply(targetValues);
+        return true;
+    }
+
+    bool selectSlotWithUndo(int targetSlot,
+                            juce::AudioProcessor& processor,
+                            juce::AudioProcessorValueTreeState& state,
+                            juce::UndoManager& undo)
+    {
+        ensureSized(processor);
+        const auto before = bank;
+        auto after = bank;
+        std::vector<float> targetValues;
+        if (!after.switchSlot(targetSlot == 1, capture(processor), targetValues))
+            return false;
+        state.copyState();
+        undo.beginNewTransaction("A/B");
+        undo.perform(new ComparisonBankUndoAction<ComparisonBank<std::vector<float>>>(bank, before, after));
+        applyValues(processor, targetValues);
+        state.copyState();
         return true;
     }
 
@@ -198,6 +251,13 @@ public:
     {
         state.copyState();
         undo.beginNewTransaction("A/B");
+        applyValues(processor, values);
+        state.copyState();
+    }
+
+private:
+    static void applyValues(juce::AudioProcessor& processor, const std::vector<float>& values)
+    {
         const auto& params = processor.getParameters();
         const auto count = std::min(static_cast<std::size_t>(params.size()), values.size());
         for (std::size_t index = 0; index < count; ++index)
@@ -212,18 +272,17 @@ public:
                 parameter->endChangeGesture();
             }
         }
-        state.copyState();
     }
 
-private:
     static bool parseNormalisedFloat(const juce::String& text, float& out) noexcept
     {
         const auto bytes = text.toStdString();
         if (bytes.empty())
             return false;
-        char* end = nullptr;
-        const double value = std::strtod(bytes.c_str(), &end);
-        if (end != bytes.c_str() + bytes.size() || !std::isfinite(value) || value < 0.0 || value > 1.0)
+        double value = 0.0;
+        const auto result = adi::fromCharsFloat(bytes.data(), bytes.data() + bytes.size(), value);
+        if (result.ec != std::errc{} || result.ptr != bytes.data() + bytes.size()
+            || !std::isfinite(value) || value < 0.0 || value > 1.0)
             return false;
         out = static_cast<float>(value);
         return true;

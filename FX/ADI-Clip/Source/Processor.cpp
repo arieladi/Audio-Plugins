@@ -224,9 +224,26 @@ void ClipProcessor::apply(const Values &v, const juce::String &name)
 }
 void ClipProcessor::comparison(bool second)
 {
+    const auto before = banks;
+    auto after = banks;
     Values target{};
-    if (banks.switchSlot(second, values(), target))
-        apply(target, "A/B");
+    if (!after.switchSlot(second, values(), target))
+        return;
+    state.copyState();
+    undo.beginNewTransaction("A/B");
+    undo.perform(new adi::ComparisonBankUndoAction<adi::ComparisonBank<Values>>(banks, before, after));
+    for (int i = 0; i < count; ++i)
+    {
+        auto &p = parameter(i);
+        const float x = p.convertTo0to1(target[i]);
+        if (p.getValue() < x || p.getValue() > x)
+        {
+            p.beginChangeGesture();
+            p.setValueNotifyingHost(x);
+            p.endChangeGesture();
+        }
+    }
+    state.copyState();
 }
 void ClipProcessor::copyComparison()
 {
