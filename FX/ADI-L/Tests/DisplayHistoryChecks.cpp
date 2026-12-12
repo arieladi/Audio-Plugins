@@ -102,6 +102,14 @@ int main()
         check(near(levelY(-5, Scale::db16), .656, .0001), "upper normal-scale boundary");
         check(near(levelY(-24, Scale::db48), levelY(-8, Scale::db16), .0001), "normalized scale shape");
         check(near(levelY(-23, Scale::k14), .5, .0001), "K scale linearity");
+        check(truePeakState(-160.0f, -1.0f, false) == TruePeakState::normal, "silent true peak stays normal");
+        check(truePeakState(-1.5f, -1.0f, false) == TruePeakState::normal, "below ceiling stays normal");
+        check(truePeakState(-1.0f, -1.0f, false) == TruePeakState::normal, "exact ceiling stays normal");
+        check(truePeakState(-0.5f, -1.0f, false) == TruePeakState::aboveCeiling, "above ceiling and <= 0 dBTP warns");
+        check(truePeakState(0.0f, -1.0f, false) == TruePeakState::aboveCeiling, "at 0 dBTP above negative ceiling warns");
+        check(truePeakState(0.0f, 0.0f, false) == TruePeakState::normal, "at 0 dBTP with 0 ceiling stays normal");
+        check(truePeakState(0.1f, -1.0f, false) == TruePeakState::aboveZero, "above 0 dBTP marks clip");
+        check(truePeakState(-2.0f, -1.0f, true) == TruePeakState::aboveZero, "latched clipping marks clip");
 
         auto narrowStorage = std::make_unique<History>(), wideStorage = std::make_unique<History>(); auto& narrow = *narrowStorage; auto& wide = *wideStorage;
         narrow.reset(0, 800); wide.reset(0, 1200);

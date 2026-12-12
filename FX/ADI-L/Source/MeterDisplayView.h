@@ -23,7 +23,7 @@ public:
         rangeButton.onClick = [this] { rangeMenu(); };
         targetButton.onClick = [this] { targetMenu(); };
         pauseButton.onClick = [this] { set(adil::loudnessRecording, processor.value(adil::loudnessRecording) < .5f ? 1.f : 0.f); };
-        clearButton.onClick = [this] { processor.resetLoudness(); };
+        clearButton.onClick = [this] { processor.resetLoudness(); snapshot = processor.meters(); repaint(loudArea); };
     }
     ~MeterDisplay() override { processor.enableDisplayHistory(false); }
     bool processingFailed() const noexcept { return snapshot.processingError; }
@@ -39,8 +39,8 @@ public:
         for (auto* b : {&timeButton,&rangeButton,&targetButton,&pauseButton,&clearButton}) b->setVisible(loud);
         if (loud)
         {
-            rangeButton.setBounds(loudArea.getX()+6,loudArea.getY(),160,24);
-            targetButton.setBounds(loudArea.getX()+6,loudArea.getBottom()-82,160,23);
+            rangeButton.setBounds(loudArea.getX()+6,loudArea.getY(),160,22);
+            targetButton.setBounds(loudArea.getX()+6,loudArea.getBottom()-98,160,21);
             timeButton.setBounds(loudArea.getX()+30,loudArea.getBottom()-25,113,23);
             pauseButton.setBounds(loudArea.getX()+2,loudArea.getBottom()-25,26,23);
             clearButton.setBounds(loudArea.getRight()-27,loudArea.getBottom()-25,25,23);
@@ -56,7 +56,19 @@ public:
     {
         const auto previousSnapshot = snapshot;
         snapshot = processor.meters();
-        const bool metersChanged = previousSnapshot.outputPeak != snapshot.outputPeak || previousSnapshot.gainReduction != snapshot.gainReduction || previousSnapshot.momentaryLUFS != snapshot.momentaryLUFS || previousSnapshot.integratedLUFS != snapshot.integratedLUFS;
+        const bool metersChanged = previousSnapshot.outputPeak != snapshot.outputPeak
+            || previousSnapshot.truePeak != snapshot.truePeak
+            || previousSnapshot.heldOutputPeak != snapshot.heldOutputPeak
+            || previousSnapshot.heldTruePeak != snapshot.heldTruePeak
+            || previousSnapshot.clipping != snapshot.clipping
+            || previousSnapshot.gainReduction != snapshot.gainReduction
+            || previousSnapshot.heldGainReduction != snapshot.heldGainReduction
+            || previousSnapshot.momentaryLUFS != snapshot.momentaryLUFS
+            || previousSnapshot.shortTermLUFS != snapshot.shortTermLUFS
+            || previousSnapshot.integratedLUFS != snapshot.integratedLUFS
+            || previousSnapshot.loudnessRange != snapshot.loudnessRange
+            || previousSnapshot.maxMomentaryLUFS != snapshot.maxMomentaryLUFS
+            || previousSnapshot.maxShortTermLUFS != snapshot.maxShortTermLUFS;
         const int modeNow=int(processor.value(adil::displayMode));
         const bool modeChanged=modeNow!=paintedMode;paintedMode=modeNow;
         const int selectedScale = (int)processor.value(adil::visualizationScale);
@@ -99,8 +111,9 @@ public:
             targetButton.setButtonText("Target " + juce::String(processor.value(adil::loudnessTarget),0) + " LUFS");
             pauseButton.setToggleState(processor.value(adil::loudnessRecording) < .5f,juce::dontSendNotification);
         }
-        const std::array<float,5> settings {processor.value(adil::truePeakMeter), processor.value(adil::loudnessTime),
-            processor.value(adil::loudnessRelative),processor.value(adil::loudnessTarget),processor.value(adil::loudnessHeadroom)};
+        const std::array<float,6> settings {processor.value(adil::truePeakMeter), processor.value(adil::loudnessTime),
+            processor.value(adil::loudnessRelative),processor.value(adil::loudnessTarget),processor.value(adil::loudnessHeadroom),
+            processor.value(adil::output)};
         if (moving || previouslyMoving || metersChanged || modeChanged || selectedScale != paintedScale || settings != paintedSettings) repaint();
         paintedSettings = settings;
         paintedScale = selectedScale;
@@ -302,6 +315,20 @@ private:
     }
     void mouseDown(const juce::MouseEvent& event) override
     {
+        if (channels.withWidth(40).withHeight(16).contains(event.getPosition()))
+        {
+            processor.resetPeakHold();
+            snapshot = processor.meters();
+            repaint(channels);
+            return;
+        }
+        if (channels.withTrimmedLeft(40).withHeight(16).contains(event.getPosition()))
+        {
+            processor.resetGainReductionHold();
+            snapshot = processor.meters();
+            repaint(channels);
+            return;
+        }
         if (channels.contains(event.getPosition()) && snapshot.channels > 8)
         {
             channelPage = (channelPage + 1) % ((snapshot.channels + 7) / 8);
@@ -315,14 +342,13 @@ private:
         auto area=channels;area.removeFromTop(16);area.removeFromBottom(16);
         const int width=juce::jmax(2,(area.getWidth()-18)/count);
         g.setFont(juce::FontOptions(10.f));
-        float peakReadout=-160;
         for(int i=0;i<count;++i)
         {
             const int c=start+i;
             auto r=juce::Rectangle<float>(float(area.getX()+i*width),float(area.getY()),float(width-2),float(area.getHeight()));
             g.setColour(background);g.fillRect(r);
             auto level=[&](float db){return r.getY()+adil::display::levelY(db,scale())*r.getHeight();};
-            const auto peak=snapshot.outputPeak[c];peakReadout=juce::jmax(peakReadout,processor.value(adil::truePeakMeter)>.5f?snapshot.truePeak[c]:peak);
+            const auto peak=snapshot.outputPeak[c];
             auto yy=level(peak);g.setTiledImageFill(meterRamp,area.getX(),area.getY(),1.f);g.fillRect(r.withTop(yy));
             yy=level(snapshot.rms[c]);g.setColour(foreground.withAlpha(.45f));g.fillRect(r.withWidth(r.getWidth()*.35f).withTop(yy));
             yy=level(snapshot.truePeak[c]);g.setColour(foreground);g.drawHorizontalLine(juce::roundToInt(yy),r.getX(),r.getRight());
@@ -331,28 +357,55 @@ private:
         auto gr=juce::Rectangle<float>(float(area.getRight()-12),float(area.getY()),10.f,float(area.getHeight()));
         g.setColour(background);g.fillRect(gr);g.setColour(reductionColour);
         g.fillRect(gr.withHeight(adil::display::levelY(-snapshot.gainReduction,scale())*gr.getHeight()));
-        g.drawText(juce::String(-snapshot.gainReduction,1),channels.withHeight(14).toFloat(),juce::Justification::centredRight);
-        g.setColour(snapshot.clipping?reductionColour:foreground);
+        const auto grReadout = adil::roundedDisplayValue(-snapshot.heldGainReduction, 1);
+        g.drawText(juce::String(grReadout, 1), channels.withTrimmedLeft(40).withHeight(14).toFloat(), juce::Justification::centredRight);
+        const float peakReadout = processor.value(adil::truePeakMeter) > .5f ? snapshot.heldTruePeak : snapshot.heldOutputPeak;
+        const auto peakState = adil::display::truePeakState(peakReadout, processor.value(adil::output), snapshot.clipping);
+        g.setColour(peakState == adil::display::TruePeakState::aboveZero ? reductionColour
+                  : peakState == adil::display::TruePeakState::aboveCeiling ? loudYellow : foreground);
         g.drawText(levelText(peakReadout),channels.withWidth(40).withHeight(14).toFloat(),juce::Justification::centredLeft);
     }
     void drawLoudness(juce::Graphics& g)
     {
         const float target=processor.value(adil::loudnessTarget),top=target+(processor.value(adil::loudnessHeadroom)<.5f?9.f:18.f);
-        auto area=loudArea.withTrimmedTop(32).withTrimmedBottom(100).toFloat();if(area.getHeight()<5)return;
-        const auto ly=[&](float v){return area.getY()+juce::jlimit(0.f,1.f,(top-v)/36.f)*area.getHeight();};
-        float previousLabel=-100.f;
-        g.setFont(juce::FontOptions(10.f));for(int n=0;n<=36;n+=3){float v=top-n,yy=ly(v);g.setColour(raised);g.drawHorizontalLine(juce::roundToInt(yy),area.getX(),area.getRight());if(yy-previousLabel<9.5f) continue;previousLabel=yy;g.setColour(muted);g.drawText(juce::String(v-(processor.value(adil::loudnessRelative)>.5f?target:0),0),juce::Rectangle<float>(area.getRight()-28,yy-7,28,14),juce::Justification::centredRight);}
-        float values[]={snapshot.shortTermLUFS,snapshot.momentaryLUFS,snapshot.integratedLUFS};const char* names[]={"S","M","I"};
-        for(int i=0;i<3;++i){auto r=juce::Rectangle<float>(area.getX()+8+i*36,ly(values[i]),27,area.getBottom()-ly(values[i]));g.setColour(values[i]>target?loudYellow:loudGreen);g.fillRect(r);g.setColour(muted);g.drawText(names[i],juce::Rectangle<float>(r.getX(),area.getBottom()+1,27,14),juce::Justification::centred);}
-        g.setColour(foreground);g.drawHorizontalLine(juce::roundToInt(ly(target)),area.getX(),area.getRight()-30);
+        const bool relative = processor.value(adil::loudnessRelative) > .5f;
+        auto area=loudArea.withTrimmedTop(26).withTrimmedBottom(114).toFloat();
+        if(area.getHeight()>=5.f)
+        {
+            const auto ly=[&](float v){return area.getY()+juce::jlimit(0.f,1.f,(top-v)/36.f)*area.getHeight();};
+            float previousLabel=-100.f;
+            g.setFont(juce::FontOptions(10.f));for(int n=0;n<=36;n+=3){float v=top-n,yy=ly(v);g.setColour(raised);g.drawHorizontalLine(juce::roundToInt(yy),area.getX(),area.getRight());if(yy-previousLabel<9.5f) continue;previousLabel=yy;g.setColour(muted);g.drawText(juce::String(v-(relative?target:0),0),juce::Rectangle<float>(area.getRight()-28,yy-7,28,14),juce::Justification::centredRight);}
+            float values[]={snapshot.shortTermLUFS,snapshot.momentaryLUFS,snapshot.integratedLUFS};const char* names[]={"S","M","I"};
+            for(int i=0;i<3;++i){auto r=juce::Rectangle<float>(area.getX()+8+i*36,ly(values[i]),27,area.getBottom()-ly(values[i]));g.setColour(values[i]>target?loudYellow:loudGreen);g.fillRect(r);g.setColour(muted);g.drawText(names[i],juce::Rectangle<float>(r.getX(),area.getBottom()+1,27,13),juce::Justification::centred);}
+            g.setColour(foreground);g.drawHorizontalLine(juce::roundToInt(ly(target)),area.getX(),area.getRight()-30);
+        }
         const float current=loudnessValue(snapshot.momentaryLUFS,snapshot.shortTermLUFS,snapshot.integratedLUFS);
-        g.setFont(juce::FontOptions(21.f));g.drawText(levelText(current-(processor.value(adil::loudnessRelative)>.5f?target:0))+(processor.value(adil::loudnessRelative)>.5f?" LU":" LUFS"),loudArea.withTop(loudArea.getBottom()-55).withHeight(25),juce::Justification::centred);
+        const float displayedCurrent = current > -159.f ? current - (relative ? target : 0.f) : -160.f;
+        g.setColour(foreground);
+        g.setFont(juce::FontOptions(18.5f));
+        g.drawText(levelText(displayedCurrent)+(relative?" LU":" LUFS"),
+                   loudArea.withTop(loudArea.getBottom()-75).withHeight(22),juce::Justification::centred);
+        g.setFont(juce::FontOptions(9.5f));
+        const bool hasRange = snapshot.loudnessRange > 0.0f || snapshot.integratedLUFS > -159.0f || snapshot.maxShortTermLUFS > -159.0f;
+        const juce::String lraValue = hasRange ? juce::String(adil::roundedDisplayValue(snapshot.loudnessRange, 1), 1) + " LU" : "--";
+        auto lraRow = loudArea.withTop(loudArea.getBottom()-52).withHeight(12).reduced(4, 0);
+        g.setColour(muted);
+        g.drawText("LRA", lraRow.withWidth(32), juce::Justification::centredLeft);
+        g.setColour(foreground);
+        g.drawText(lraValue, lraRow.withTrimmedLeft(32), juce::Justification::centredRight);
+        const float maxM = snapshot.maxMomentaryLUFS > -159.f ? snapshot.maxMomentaryLUFS - (relative ? target : 0.f) : -160.f;
+        const float maxS = snapshot.maxShortTermLUFS > -159.f ? snapshot.maxShortTermLUFS - (relative ? target : 0.f) : -160.f;
+        auto maxRow = loudArea.withTop(loudArea.getBottom()-39).withHeight(12).reduced(4, 0);
+        auto leftMax = maxRow.removeFromLeft(maxRow.getWidth() / 2);
+        g.setColour(muted);
+        g.drawText("Max M " + levelText(maxM), leftMax, juce::Justification::centredLeft);
+        g.drawText("Max S " + levelText(maxS), maxRow, juce::Justification::centredRight);
     }
     ADILAudioProcessor& processor; adil::MeterSnapshot snapshot;
     adil::display::History history;std::vector<adil::display::Column> columns;std::vector<adil::display::PeakLabel> tags;std::vector<adil::DisplayFrame> frames;
     std::array<juce::Path,8> renderPaths;
     juce::Image gridCache, outputRamp, meterRamp;juce::Rectangle<float> graph;juce::Rectangle<int> channels,loudArea;
-    std::array<float,5> paintedSettings {};
+    std::array<float,6> paintedSettings {};
     juce::TextButton timeButton{"Short Term"},rangeButton{"+9 LU / Absolute"},targetButton{"Target -14 LUFS"},pauseButton{"||"},clearButton{"R"};
     const juce::Colour reductionColour{reductionRed};
     std::uint64_t lastEpoch=0; bool historyInitialized=false;

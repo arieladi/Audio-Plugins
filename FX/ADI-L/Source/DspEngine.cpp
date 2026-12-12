@@ -111,7 +111,9 @@ struct SettingsMailbox
 struct AtomicMeters
 {
     std::array<std::atomic<float>, channelCapacity> input{}, output{}, peak{}, rms{};
-    std::atomic<float> momentary{-160}, shortTerm{-160}, integrated{-160}, range{0}, reduction{0};
+    std::atomic<float> momentary{-160}, shortTerm{-160}, integrated{-160}, range{0};
+    std::atomic<float> maxMomentary{-160}, maxShortTerm{-160}, heldOutput{-160}, heldTruePeak{-160};
+    std::atomic<float> reduction{0}, heldReduction{0};
     std::atomic<int> channels{0};
     std::atomic<bool> clipping{false};
 
@@ -128,7 +130,12 @@ struct AtomicMeters
         shortTerm.store(snapshot.shortTermLUFS, std::memory_order_relaxed);
         integrated.store(snapshot.integratedLUFS, std::memory_order_relaxed);
         range.store(snapshot.loudnessRange, std::memory_order_relaxed);
+        maxMomentary.store(snapshot.maxMomentaryLUFS, std::memory_order_relaxed);
+        maxShortTerm.store(snapshot.maxShortTermLUFS, std::memory_order_relaxed);
+        heldOutput.store(snapshot.heldOutputPeak, std::memory_order_relaxed);
+        heldTruePeak.store(snapshot.heldTruePeak, std::memory_order_relaxed);
         reduction.store(snapshot.gainReduction, std::memory_order_relaxed);
+        heldReduction.store(snapshot.heldGainReduction, std::memory_order_relaxed);
         channels.store(snapshot.channels, std::memory_order_relaxed);
         clipping.store(snapshot.clipping, std::memory_order_relaxed);
     }
@@ -147,7 +154,12 @@ struct AtomicMeters
         result.shortTermLUFS = shortTerm.load(std::memory_order_relaxed);
         result.integratedLUFS = integrated.load(std::memory_order_relaxed);
         result.loudnessRange = range.load(std::memory_order_relaxed);
+        result.maxMomentaryLUFS = maxMomentary.load(std::memory_order_relaxed);
+        result.maxShortTermLUFS = maxShortTerm.load(std::memory_order_relaxed);
+        result.heldOutputPeak = heldOutput.load(std::memory_order_relaxed);
+        result.heldTruePeak = heldTruePeak.load(std::memory_order_relaxed);
         result.gainReduction = reduction.load(std::memory_order_relaxed);
+        result.heldGainReduction = heldReduction.load(std::memory_order_relaxed);
         result.channels = channels.load(std::memory_order_relaxed);
         result.clipping = clipping.load(std::memory_order_relaxed);
         return result;
@@ -177,7 +189,7 @@ struct DspEngine::Implementation
     std::atomic<bool> resetRequested{false};
     std::atomic<Instance*> pending{nullptr}, retired{nullptr};
     std::atomic<bool> stopping{false}, pauseMeters{false}, measureTruePeak{true}, clearMeters{false};
-    std::atomic<bool> loudnessRecording{true}, clearLoudness{false};
+    std::atomic<bool> loudnessRecording{true}, clearLoudness{false}, clearPeakHold{false}, clearReductionHold{false};
     std::atomic<bool> workerFailed{false};
     std::atomic<bool> backgroundActive{true};
     std::atomic<bool> offlineKernels{false};
@@ -199,6 +211,7 @@ struct DspEngine::Implementation
     std::vector<std::vector<float>> peakBuffer;
     std::array<float*, channelCapacity> peakPointers{};
     std::array<float, channelCapacity> inputHold{}, outputHold{}, peakHold{}, rmsEnergy{};
+    float heldOutputAmplitude = 0.0f, heldTruePeakAmplitude = 0.0f;
     MeterSnapshot meters;
     AtomicMeters published;
     bool peakWasEnabled = false;
@@ -349,6 +362,8 @@ struct DspEngine::Implementation
         loudness.reset();
         truePeak.reset();
         inputHold.fill(0); outputHold.fill(0); peakHold.fill(0); rmsEnergy.fill(0);
+        heldOutputAmplitude = 0.0f;
+        heldTruePeakAmplitude = 0.0f;
         meters = MeterSnapshot{};
         meters.channels = channels;
         peakWasEnabled = false;
@@ -386,10 +401,24 @@ struct DspEngine::Implementation
             }
         }
         if (clearMeters.exchange(false, std::memory_order_acq_rel)) resetMeterState();
+        if (clearPeakHold.exchange(false, std::memory_order_acq_rel))
+        {
+            heldOutputAmplitude = 0.0f;
+            heldTruePeakAmplitude = 0.0f;
+            meters.heldOutputPeak = meters.heldTruePeak = -160.0f;
+            meters.clipping = false;
+            published.publish(meters);
+        }
+        if (clearReductionHold.exchange(false, std::memory_order_acq_rel))
+        {
+            meters.gainReduction = meters.heldGainReduction = 0.0f;
+            published.publish(meters);
+        }
         if (clearLoudness.exchange(false, std::memory_order_acq_rel))
         {
             loudness.reset();
             meters.momentaryLUFS = meters.shortTermLUFS = meters.integratedLUFS = -160.0f;
+            meters.maxMomentaryLUFS = meters.maxShortTermLUFS = -160.0f;
             meters.loudnessRange = 0;
             published.publish(meters);
         }
@@ -511,7 +540,11 @@ struct DspEngine::Implementation
                     }
                     replacementLatencyToken = 0;
                 }
-                if (!paused) meters.gainReduction = gainReduction;
+                if (!paused)
+                {
+                    meters.gainReduction = gainReduction;
+                    meters.heldGainReduction = std::max(meters.heldGainReduction, gainReduction);
+                }
                 meterOutput(meteredOutput.data(), count, decay, paused);
             }
         }
@@ -544,12 +577,16 @@ struct DspEngine::Implementation
             interpolated = std::max(interpolated, peak);
             outputHold[channel] = std::max(peak, outputHold[channel] * decay);
             peakHold[channel] = std::max(interpolated, peakHold[channel] * decay);
+            heldOutputAmplitude = std::max(heldOutputAmplitude, peak);
+            heldTruePeakAmplitude = std::max(heldTruePeakAmplitude, peakEnabled ? interpolated : peak);
             rmsEnergy[channel] = rmsEnergy[channel] * decay + static_cast<float>(sum / count) * (1.0f - decay);
             meters.outputPeak[channel] = decibels(outputHold[channel]);
             meters.truePeak[channel] = decibels(peakEnabled ? peakHold[channel] : outputHold[channel]);
             meters.rms[channel] = decibels(std::sqrt(std::max(0.0f, rmsEnergy[channel])));
             meters.clipping = meters.clipping || interpolated > 1.0f;
         }
+        meters.heldOutputPeak = decibels(heldOutputAmplitude);
+        meters.heldTruePeak = decibels(peakEnabled ? heldTruePeakAmplitude : heldOutputAmplitude);
         if (recording)
         {
             const auto result = loudness.snapshot();
@@ -557,6 +594,8 @@ struct DspEngine::Implementation
             meters.shortTermLUFS = std::isfinite(result.shortTerm) ? result.shortTerm : -160.0f;
             meters.integratedLUFS = std::isfinite(result.integrated) ? result.integrated : -160.0f;
             meters.loudnessRange = result.range;
+            meters.maxMomentaryLUFS = std::isfinite(result.maxMomentary) ? result.maxMomentary : -160.0f;
+            meters.maxShortTermLUFS = std::isfinite(result.maxShortTerm) ? result.maxShortTerm : -160.0f;
         }
         published.publish(meters);
     }
@@ -623,7 +662,29 @@ void DspEngine::setMeteringOptions(bool truePeak, bool paused) noexcept
 }
 void DspEngine::resetMeters() noexcept { implementation->clearMeters.store(true, std::memory_order_release); }
 void DspEngine::setLoudnessRecording(bool recording) noexcept { implementation->loudnessRecording.store(recording, std::memory_order_relaxed); }
-void DspEngine::resetLoudness() noexcept { implementation->clearLoudness.store(true, std::memory_order_release); }
+void DspEngine::resetLoudness() noexcept
+{
+    implementation->clearLoudness.store(true, std::memory_order_release);
+    implementation->published.momentary.store(-160.0f, std::memory_order_relaxed);
+    implementation->published.shortTerm.store(-160.0f, std::memory_order_relaxed);
+    implementation->published.integrated.store(-160.0f, std::memory_order_relaxed);
+    implementation->published.range.store(0.0f, std::memory_order_relaxed);
+    implementation->published.maxMomentary.store(-160.0f, std::memory_order_relaxed);
+    implementation->published.maxShortTerm.store(-160.0f, std::memory_order_relaxed);
+}
+void DspEngine::resetPeakHold() noexcept
+{
+    implementation->clearPeakHold.store(true, std::memory_order_release);
+    implementation->published.heldOutput.store(-160.0f, std::memory_order_relaxed);
+    implementation->published.heldTruePeak.store(-160.0f, std::memory_order_relaxed);
+    implementation->published.clipping.store(false, std::memory_order_relaxed);
+}
+void DspEngine::resetGainReductionHold() noexcept
+{
+    implementation->clearReductionHold.store(true, std::memory_order_release);
+    implementation->published.reduction.store(0.0f, std::memory_order_relaxed);
+    implementation->published.heldReduction.store(0.0f, std::memory_order_relaxed);
+}
 MeterSnapshot DspEngine::getMeterSnapshot() const noexcept
 {
     auto result = implementation->published.read();
