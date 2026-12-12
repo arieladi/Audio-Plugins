@@ -129,7 +129,7 @@ void testNodeTouchScope()
             ScopeObserver observer(fixture);
             const auto anchor = fixture.point(frequency, 6.0f);
             const auto delta = juce::Point<float>(mode == 0 || mode == 3 ? 20.0f : 0.0f, mode == 0 ? 0.0f : -20.0f);
-            const auto modifiers = mode == 2 ? juce::ModifierKeys::ctrlModifier : 0;
+            const auto modifiers = mode == 2 ? juce::ModifierKeys::commandModifier : 0;
             fixture.graph->mouseDown(scopeMouse(*fixture.graph, anchor, anchor, modifiers));
             observer.expect({});
             for (int step = 1; step <= 4; ++step)

@@ -306,7 +306,7 @@ void testEditorComponents()
         for (const auto* child : editor->getChildren())
             if (child->isVisible()) require(editor->getLocalBounds().contains(child->getBounds()), "Visible controls remain within the editor");
         processor->history.setValue(processor->parameter(adil::gain), 6.0f);
-        require(editor->keyPressed(juce::KeyPress('z', juce::ModifierKeys::ctrlModifier, 0)), "Undo shortcut handled");
+        require(editor->keyPressed(juce::KeyPress('z', juce::ModifierKeys::commandModifier, 0)), "Undo shortcut handled");
         close(processor->value(adil::gain), 0.0f, "Undo shortcut restores gain");
         auto* control = editor->findChildWithID("inputGain");
         require(control != nullptr, "Gain component is discoverable");
@@ -332,8 +332,8 @@ void testEditorComponents()
         for (const auto* invalid : {"abc", "nan", "inf", "", "1.2.3", "6 fish", "1e99"})
             close(static_cast<float>(slider->getValueFromText(invalid)), processor->parameter(adil::gain).getValue(), "Malformed text preserves the current value");
         close(static_cast<float>(slider->getValueFromText("+6 dB")), 0.2f, "Typed gain with units parses");
-        slider->mouseDown(mouseEvent(*slider, start, start, juce::ModifierKeys::ctrlModifier, false));
-        slider->mouseUp(mouseEvent(*slider, start, start, juce::ModifierKeys::ctrlModifier, false));
+        slider->mouseDown(mouseEvent(*slider, start, start, juce::ModifierKeys::commandModifier, false));
+        slider->mouseUp(mouseEvent(*slider, start, start, juce::ModifierKeys::commandModifier, false));
         close(processor->value(adil::gain), 0.0f, "Ctrl-click resets input gain");
         processor->history.undo();
         close(processor->value(adil::gain), fineGain, "Reset is one undo action");

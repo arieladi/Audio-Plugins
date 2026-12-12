@@ -9,7 +9,8 @@ void runVectorMathTests()
     constexpr std::size_t count = 1000003;
     std::vector<float> input(count), output(count);
     for (std::size_t index = 0; index < count; ++index)
-        input[index] = std::bit_cast<float>((random() & 0x807fffffU) | ((random() % 254U) << 23));
+        input[index] = std::bit_cast<float>(static_cast<std::uint32_t>(
+            (random() & 0x807fffffU) | ((random() % 254U) << 23)));
     adil::approximateDecibelsBlock(input.data(), output.data(), count);
     for (std::size_t index = 0; index < count; ++index)
         if (std::bit_cast<std::uint32_t>(output[index]) != std::bit_cast<std::uint32_t>(adil::approximateDecibels(input[index])))

@@ -72,9 +72,9 @@ void testPeerlessEditorsAndUndoRouting()
     const auto original = output->getValue();
     processor->history.setValue(*output, -4.0f);
     auto editor = std::make_unique<ADIQAudioProcessorEditor>(*processor);
-    requireRenderer(editor->keyPressed(juce::KeyPress('Z', juce::ModifierKeys::ctrlModifier, 0))
+    requireRenderer(editor->keyPressed(juce::KeyPress('Z', juce::ModifierKeys::commandModifier, 0))
         && output->getValue() == original, "A reopened editor must route Undo without a prior node or control click");
-    requireRenderer(editor->keyPressed(juce::KeyPress('Y', juce::ModifierKeys::ctrlModifier, 0))
+    requireRenderer(editor->keyPressed(juce::KeyPress('Y', juce::ModifierKeys::commandModifier, 0))
         && std::abs(output->convertFrom0to1(output->getValue()) + 4.0f) < 0.001f,
         "A reopened editor must route Redo without a prior node or control click");
     editor.reset();

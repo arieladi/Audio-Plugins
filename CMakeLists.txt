@@ -37,7 +37,19 @@ if(ADI_BUILD_DS)
     add_subdirectory("FX/ADI-DS")
 endif()
 
-option(ADI_BUILD_C "Build ADI-C" OFF)
+option(ADI_BUILD_C "Build ADI-C" ON)
 if(ADI_BUILD_C)
     add_subdirectory("FX/ADI-C")
+endif()
+
+if(CMAKE_COMPILE_WARNING_AS_ERROR AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU"
+    AND CMAKE_CXX_COMPILER_VERSION VERSION_GREATER_EQUAL 13
+    AND CMAKE_CXX_COMPILER_VERSION VERSION_LESS 14)
+    # GCC 13 mistakes the temporary Span in LookAndFeel V2 for its backing storage.
+    foreach(target IN ITEMS Still ADIQ ADIL)
+        if(TARGET ${target})
+            set_property(SOURCE "${ADI_JUCE_SOURCE}/modules/juce_gui_basics/juce_gui_basics_2.cpp"
+                TARGET_DIRECTORY ${target} APPEND PROPERTY COMPILE_OPTIONS -Wno-dangling-reference)
+        endif()
+    endforeach()
 endif()

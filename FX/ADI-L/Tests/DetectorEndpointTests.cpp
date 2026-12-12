@@ -1,6 +1,7 @@
 #include "Dsp/DetectorEndpointCache.h"
 #include <array>
 #include <bit>
+#include <cmath>
 #include <cstdint>
 #include <limits>
 #include <stdexcept>
@@ -32,7 +33,9 @@ void runDetectorEndpointTests()
                                 const auto expected = adil::detectReduction(magnitude, threshold, knee, ratio,
                                     actualLimit, false, expansion);
                                 const auto actual = cache.process(magnitude, threshold, knee, ratio, actualLimit);
-                                if (std::bit_cast<std::uint32_t>(expected) != std::bit_cast<std::uint32_t>(actual))
+                                // NaN payloads from the math library vary with optimization and platform.
+                                if (!(std::isnan(expected) && std::isnan(actual))
+                                    && std::bit_cast<std::uint32_t>(expected) != std::bit_cast<std::uint32_t>(actual))
                                     throw std::runtime_error("Detector endpoint reuse changes output bits");
                             }
             }

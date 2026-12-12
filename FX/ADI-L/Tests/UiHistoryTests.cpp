@@ -113,8 +113,9 @@ void numericFieldConstruction()
     ADILAudioProcessorEditor editor(processor);
     auto& slider = sliderFor(editor, "attack");
     std::unique_ptr<juce::Label> expected(editor.getLookAndFeel().createSliderTextBox(slider));
+    const auto& expectedField = *expected;
     auto& field = fieldFor(slider);
-    check(typeid(field) == typeid(*expected), "Constructed numeric field must use the editor's custom label type");
+    check(typeid(field) == typeid(expectedField), "Constructed numeric field must use the editor's custom label type");
     HostGestureLog host(processor.parameter(adil::attack));
     detent(slider);
     field.showEditor();

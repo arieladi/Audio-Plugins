@@ -1,4 +1,5 @@
 #include "Processor.h"
+#include "../../../Shared/DecimalFloat.h"
 #include "Editor.h"
 #include <algorithm>
 #include <charconv>
@@ -229,7 +230,7 @@ bool Processor::restoreState(const void *data, int size) {
     const auto text = child["value"].toString().toStdString();
     float value = 0;
     auto parsed =
-        std::from_chars(text.data(), text.data() + text.size(), value);
+        adi::fromCharsFloat(text.data(), text.data() + text.size(), value);
     const auto &limits = state.getParameter(id)->getNormalisableRange();
     if (parsed.ec != std::errc{} || parsed.ptr != text.data() + text.size() ||
         !std::isfinite(value) || value < limits.start || value > limits.end ||

@@ -158,7 +158,7 @@ inline EngineFftResults checkEngineFft()
                 for (const auto offset : { 0, 4 })
                 {
                     alias->values.fill(complexGuard);
-                    std::memcpy(alias->values.data(), originalInput.data(), realBytes);
+                    std::memcpy(static_cast<void*>(alias->values.data()), originalInput.data(), realBytes);
                     check(plan.forwardReal(reinterpret_cast<const float*>(alias->values.data()), alias->values.data() + offset,
                                            size, workspace->values.data(), scratch->values.data())
                         && equal(alias->values.data() + offset, spectrum->values.data(), spectrumBytes),
@@ -287,7 +287,7 @@ inline EngineFftResults checkEngineFft()
     rejectForward(input->values.data(), nullptr, guardedSize, work, transient);
     rejectInverse(nullptr, output->values.data(), guardedSize, work, transient);
     rejectInverse(spectrum->values.data(), nullptr, guardedSize, work, transient);
-    for (const auto pair : { std::pair<float*, float*>(nullptr, transient), { work, nullptr }, { work, work },
+    for (const auto& pair : { std::pair<float*, float*>(nullptr, transient), { work, nullptr }, { work, work },
                             { work + 1, transient }, { work, transient + 1 }, { work, work + 4 }, { work + 4, work } })
     {
         rejectForward(input->values.data(), spectrum->values.data(), guardedSize, pair.first, pair.second);

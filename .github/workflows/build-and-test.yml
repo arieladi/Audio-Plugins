@@ -1,0 +1,66 @@
+name: Build and test plug-ins
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    name: ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            generator: Ninja
+          - os: windows-2022
+            generator: Visual Studio 17 2022
+          - os: macos-15
+            generator: Ninja
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Install Linux build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc-13 g++-13 ninja-build libasound2-dev libfontconfig1-dev libfreetype6-dev libgl1-mesa-dev libx11-dev libxcomposite-dev libxcursor-dev libxext-dev libxi-dev libxinerama-dev libxrandr-dev libxrender-dev xauth xvfb
+          echo CC=gcc-13 >> "$GITHUB_ENV"
+          echo CXX=g++-13 >> "$GITHUB_ENV"
+      - name: Configure all plug-ins and tests
+        run: cmake -S . -B build -G "${{ matrix.generator }}" -DCMAKE_BUILD_TYPE=MinSizeRel -DCMAKE_COMPILE_WARNING_AS_ERROR=ON -DADI_BUILD_C=ON -DBUILD_TESTING=ON
+      - name: Build all plug-ins and tests
+        shell: bash
+        run: |
+          if cmake --build build --config MinSizeRel --parallel 2 2>&1 | tee "$RUNNER_TEMP/build.log"; then
+            exit 0
+          fi
+          # Surface the compiler's diagnostics in the job annotations as well as the log.
+          grep -Ei 'error|fatal|failed|undefined symbols|undefined reference' "$RUNNER_TEMP/build.log" |
+            tail -n 15 | while IFS= read -r line; do
+              line=${line//%/%25}
+              line=${line//$'\r'/%0D}
+              printf '::error::%s\n' "$line"
+            done || true
+          exit 1
+      - name: Run all CTest suites
+        shell: bash
+        run: |
+          test_command=(ctest --test-dir build -C MinSizeRel --output-on-failure --no-tests=error)
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            test_command=(xvfb-run -a "${test_command[@]}")
+          fi
+          if "${test_command[@]}" 2>&1 | tee "$RUNNER_TEMP/tests.log"; then
+            exit 0
+          fi
+          grep -Ei 'fail|error|exception|timeout' "$RUNNER_TEMP/tests.log" |
+            tail -n 20 | while IFS= read -r line; do
+              line=${line//%/%25}
+              line=${line//$'\r'/%0D}
+              printf '::error::%s\n' "$line"
+            done || true
+          exit 1

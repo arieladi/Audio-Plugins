@@ -834,7 +834,7 @@ void detail::DetectorStage::filterBlock(float* const* filtered, int frames, floa
     if (beginKeyBlock()) {
         for (int i = 0; i < frames; ++i) {
             advanceKeyCutoffs(i);
-            for (int c = 0; c < 2; ++c) {
+            for (std::size_t c = 0; c < 2; ++c) {
                 filtered[c][i] = impl_->keySample(impl_->channels[c], filtered[c][i]);
             }
         }

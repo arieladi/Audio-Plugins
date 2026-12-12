@@ -112,8 +112,16 @@ LocalMapping LocalMapping::map(std::string_view key, std::size_t size, bool crea
         if (ftruncate(result.handle, static_cast<off_t>(size)) != 0) return {};
     }
     struct stat state {};
-    if (fstat(result.handle, &state) != 0 || state.st_uid != geteuid()
-        || state.st_size != static_cast<off_t>(size)) return {};
+    if (fstat(result.handle, &state) != 0 || state.st_uid != geteuid()) return {};
+    const auto requested = static_cast<off_t>(size);
+#ifdef __APPLE__
+    // XNU rounds POSIX shared-memory object lengths up to the host page size.
+    const auto page = static_cast<off_t>(sysconf(_SC_PAGESIZE));
+    const auto maxSize = page > 0 ? ((requested + page - 1) / page) * page : requested;
+    if (state.st_size < requested || state.st_size > maxSize) return {};
+#else
+    if (state.st_size != requested) return {};
+#endif
     auto* pointer = mmap(nullptr, size, PROT_READ | PROT_WRITE, MAP_SHARED, result.handle, 0);
     if (pointer == MAP_FAILED) return {};
 #endif

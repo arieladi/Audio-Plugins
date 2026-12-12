@@ -1,6 +1,5 @@
 #pragma once
 #include <cmath>
-#include <xmmintrin.h>
 // Original private experiment; never use under a non-nearest rounding mode.
 // Polynomial estimates are accepted only inside the original float rounding
 // cell; ambiguous cases retain the platform expf. Requires exhaustive tests.

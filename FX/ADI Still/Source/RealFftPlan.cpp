@@ -83,7 +83,8 @@ bool RealFftPlan::perform(std::complex<float>* buffer, int size, bool inverse,
         pffft_transform_ordered(setup, alignedWorkspace, alignedWorkspace, alignedScratch, PFFFT_FORWARD);
         buffer[0] = { alignedWorkspace[0], 0.0f };
         buffer[halfSize] = { alignedWorkspace[1], 0.0f };
-        std::memcpy(buffer + 1, alignedWorkspace + 2, static_cast<std::size_t>(size - 2) * sizeof(float));
+        std::memcpy(static_cast<void*>(buffer + 1), alignedWorkspace + 2,
+                    static_cast<std::size_t>(size - 2) * sizeof(float));
         if (mirrorOutput)
             for (int bin = 1; bin < halfSize; ++bin)
                 buffer[size - bin] = std::conj(buffer[bin]);
@@ -124,7 +125,8 @@ bool RealFftPlan::forwardReal(const float* input, std::complex<float>* output, i
                             alignedWorkspace, alignedScratch, PFFFT_FORWARD);
     output[0] = { alignedWorkspace[0], 0.0f };
     output[size / 2] = { alignedWorkspace[1], 0.0f };
-    std::memcpy(output + 1, alignedWorkspace + 2, static_cast<std::size_t>(size - 2) * sizeof(float));
+    std::memcpy(static_cast<void*>(output + 1), alignedWorkspace + 2,
+                static_cast<std::size_t>(size - 2) * sizeof(float));
     return true;
 }
 

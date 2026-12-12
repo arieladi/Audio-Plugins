@@ -59,6 +59,11 @@ if(MSVC)
     set_property(TARGET juce_recommended_config_flags PROPERTY INTERFACE_COMPILE_OPTIONS "${juceConfigFlags}")
     set(CMAKE_COMPILE_WARNING_AS_ERROR ON)
     add_compile_options(/utf-8)
+elseif(CMAKE_COMPILE_WARNING_AS_ERROR)
+    # Use a common baseline for the JUCE wrappers in strict builds. The
+    # component libraries and tests keep their own stricter warning flags.
+    set_property(TARGET juce_recommended_warning_flags PROPERTY INTERFACE_COMPILE_OPTIONS
+        -Wall -Wextra -Wpedantic $<$<CXX_COMPILER_ID:GNU>:-Wno-maybe-uninitialized>)
 endif()
 
 include("${CMAKE_CURRENT_LIST_DIR}/ClapAdapter.cmake")

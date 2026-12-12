@@ -111,7 +111,7 @@ inline bool designBellPower(double cyclesPerSample, double prototypeQ, double* c
         return false;
     std::copy(result.begin(), result.end(), cache);
     // Keep the denominator's DC-to-Nyquist ratio safely away from zero in the
-    // bilinear domain. sin²(w/2) supplies the cotangent ratios without another
+    // bilinear domain. sin(w/2)^2 supplies the cotangent ratios without another
     // trigonometric evaluation. Store powers in the factorizer's pi^4 units.
     cache[4] = 400.0 * pi2 * pi2 * ((1.0 - sc) / sc)
         * std::sqrt(((1.0 - sinePower[0]) * (1.0 - sinePower[1])) / (sinePower[0] * sinePower[1]));

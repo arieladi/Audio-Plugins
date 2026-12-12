@@ -1,8 +1,8 @@
-#include "dsp/filter/iir_filter/tdf/tdf.hpp"
-
 #include <array>
 #include <cmath>
 #include <stdexcept>
+
+#include "dsp/filter/iir_filter/tdf/tdf.hpp"
 
 void runADIQBellAutomationTests()
 {

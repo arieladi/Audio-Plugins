@@ -945,10 +945,10 @@ private:
     static void constantDecibelDetector(float* values, std::size_t count, float threshold,
                                         float ratio, float limit, bool expansion) noexcept
     {
-        const auto slope = expansion ? ratio - 1.0f : ratio >= 99.9999f ? 1.0f
-            : 1.0f - 1.0f / std::max(ratio, envelopeEpsilon);
         std::size_t index = 0;
 #if defined(__SSE2__) || defined(_M_X64)
+        const auto slope = expansion ? ratio - 1.0f : ratio >= 99.9999f ? 1.0f
+            : 1.0f - 1.0f / std::max(ratio, envelopeEpsilon);
         const auto one = _mm_set1_ps(1.0f);
         const auto minimum = _mm_set1_ps(1e-10f);
         const auto absoluteMask = _mm_castsi128_ps(_mm_set1_epi32(0x7fffffff));

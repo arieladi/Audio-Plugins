@@ -175,7 +175,7 @@ template<typename Plan> int checkDirectRealFft(const Plan& plan)
     rejectForward(input.data(), nullptr, size, work, temporary);
     rejectInverse(nullptr, input.data(), size, work, temporary);
     rejectInverse(output.data(), nullptr, size, work, temporary);
-    for (const auto pair : { std::pair<float*, float*>(nullptr, temporary), { work, nullptr }, { work, work },
+    for (const auto& pair : { std::pair<float*, float*>(nullptr, temporary), { work, nullptr }, { work, work },
                             { work + 1, temporary }, { work, temporary + 1 }, { work, work + 4 }, { work + 4, work } })
     {
         rejectForward(input.data(), output.data(), size, pair.first, pair.second);

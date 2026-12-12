@@ -226,7 +226,7 @@ void testLowerFullSelection()
         requireEntry(text->getHighlightedRegion().getLength() == text->getText().length(),
             "A second click must not replace full selection with one word");
         text->setHighlightedRegion({ 0, 1 });
-        requireEntry(text->keyPressed(juce::KeyPress('a', juce::ModifierKeys::ctrlModifier, 0))
+        requireEntry(text->keyPressed(juce::KeyPress('a', juce::ModifierKeys::commandModifier, 0))
             && text->getHighlightedRegion().getLength() == text->getText().length(),
             "Ctrl+A must select all text in every lower numeric box");
         text->insertTextAtCaret(values[index]);

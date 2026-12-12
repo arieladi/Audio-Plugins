@@ -1,4 +1,5 @@
 #pragma once
+#include "../Analysis/AtomicSharedPtr.h"
 #include <juce_audio_formats/juce_audio_formats.h>
 #include <juce_data_structures/juce_data_structures.h>
 #include <array>
@@ -38,7 +39,7 @@ public:
     std::shared_ptr<const FileProfile> get() const { return result.load(); }
 private:
     std::atomic<bool> cancelled {};
-    std::atomic<std::shared_ptr<const FileProfile>> result;
+    adiview::AtomicSharedPtr<const FileProfile> result;
     std::thread thread;
 };
 

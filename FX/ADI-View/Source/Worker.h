@@ -54,10 +54,10 @@ private:
     std::condition_variable cv;
     bool stopping {};
     std::atomic<std::uint32_t> demand {};
-    std::atomic<std::shared_ptr<const DisplayFrame>> displayed;
-    std::atomic<std::shared_ptr<const ClassicRequests>> classic;
-    std::atomic<std::shared_ptr<const ScopeRequests>> scopes;
-    std::atomic<std::shared_ptr<const BandRequests>> bands;
+    adiview::AtomicSharedPtr<const DisplayFrame> displayed;
+    adiview::AtomicSharedPtr<const ClassicRequests> classic;
+    adiview::AtomicSharedPtr<const ScopeRequests> scopes;
+    adiview::AtomicSharedPtr<const BandRequests> bands;
     std::atomic<std::uint64_t> alignmentSource {};
     std::atomic<unsigned> alignmentRequest {};
     std::thread thread;

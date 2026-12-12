@@ -1,4 +1,5 @@
 #include "PluginEditor.h"
+#include "../../../Shared/DecimalFloat.h"
 #include "ControlInteraction.h"
 #include <algorithm>
 #include <charconv>
@@ -330,7 +331,7 @@ class ADILAudioProcessorEditor::Control final : public juce::Component
         {
             endWheel();
             if (event.mods.isPopupMenu()) { if (context) context(); }
-            else if (event.mods.isCtrlDown()) { if (reset) reset(); }
+            else if (event.mods.isCommandDown()) { if (reset) reset(); }
             else
             {
                 lastDrag = event.position;
@@ -356,7 +357,7 @@ class ADILAudioProcessorEditor::Control final : public juce::Component
         }
         void mouseDoubleClick(const juce::MouseEvent& event) override
         {
-            if (event.mods.isPopupMenu() || event.mods.isCtrlDown()) return;
+            if (event.mods.isPopupMenu() || event.mods.isCommandDown()) return;
             mouseUp(event);
             showTextBox();
         }
@@ -472,7 +473,7 @@ public:
                 auto input = text.trim().toStdString();
                 if (!input.empty() && input.front() == '+') input.erase(input.begin());
                 float physical = 0.0f;
-                const auto parsed = std::from_chars(input.data(), input.data() + input.size(), physical);
+                const auto parsed = adi::fromCharsFloat(input.data(), input.data() + input.size(), physical);
                 if (parsed.ec != std::errc{} || !std::isfinite(physical)) return parameter.getValue();
                 const auto suffix = juce::String::fromUTF8(parsed.ptr, static_cast<int>(input.data() + input.size() - parsed.ptr)).trim();
                 if (parameter.getLabel() == "ms" && (suffix.equalsIgnoreCase("s") || suffix.equalsIgnoreCase("sec"))) physical *= 1000.0f;

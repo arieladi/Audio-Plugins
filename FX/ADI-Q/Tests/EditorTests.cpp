@@ -81,7 +81,7 @@ void testOutputInteractionMath()
         { 0.0, 1.0 }, { 2.0, 1.0 }, { 3.0, 2.0 }, { 6.0, 2.0 },
         { 9.0, 3.0 }, { 12.0, 3.0 }, { 24.0, 4.5 }
     }};
-    for (const auto [level, factor] : bands)
+    for (const auto& [level, factor] : bands)
         for (const double sign : { -1.0, 1.0 })
         {
             const adiq::OutputWheelAcceleration wheel;
@@ -232,7 +232,7 @@ void testOutputInteractionMath()
         { 35.00, 0.217 }
     }};
     double notchMaximumError = 0.0, notchSquaredError = 0.0;
-    for (const auto [level, measured] : measuredNotches)
+    for (const auto& [level, measured] : measuredNotches)
     {
         const adiq::OutputWheelAcceleration wheel;
         const auto error = wheel.change(level, 1.0f, 500.0, false) - measured;
@@ -571,7 +571,7 @@ void runADIQEditorTests()
     require(value(processor, "filter_status0") == 1, "Alt-click must bypass");
     click(*graph, destination, juce::ModifierKeys::altModifier);
     require(value(processor, "filter_status0") == 2, "Alt-click must reactivate");
-    click(*graph, destination, juce::ModifierKeys::altModifier | juce::ModifierKeys::ctrlModifier);
+    click(*graph, destination, juce::ModifierKeys::altModifier | juce::ModifierKeys::commandModifier);
     require(value(processor, "filter_type0") == 1, "Ctrl Alt click must cycle shape");
     destination = nodePoint(*graph, processor, 0);
     click(*graph, destination, juce::ModifierKeys::altModifier | juce::ModifierKeys::shiftModifier);
@@ -585,7 +585,7 @@ void runADIQEditorTests()
     const auto second = point(*graph, 400, -3);
     graph->mouseDoubleClick(event(*graph, second, second, 0, false, 2));
     require(value(processor, "filter_status1") == 2, "Second band missing");
-    click(*graph, destination, juce::ModifierKeys::ctrlModifier);
+    click(*graph, destination, juce::ModifierKeys::commandModifier);
     graph->mouseDown(event(*graph, destination, destination));
     const auto grouped = destination + juce::Point<float>(25, -12);
     graph->mouseDrag(event(*graph, grouped, destination, 0, true));

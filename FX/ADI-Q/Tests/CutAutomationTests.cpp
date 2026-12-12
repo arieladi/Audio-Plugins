@@ -1,11 +1,11 @@
-#include "dsp/filter/iir_filter/tdf/tdf.hpp"
-
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdint>
 #include <iostream>
 #include <stdexcept>
+
+#include "dsp/filter/iir_filter/tdf/tdf.hpp"
 
 namespace
 {
