@@ -60,7 +60,7 @@ juce_add_plugin(Still
     NEEDS_MIDI_INPUT FALSE
     NEEDS_MIDI_OUTPUT FALSE
     IS_MIDI_EFFECT FALSE
-    EDITOR_WANTS_KEYBOARD_FOCUS FALSE)
+    EDITOR_WANTS_KEYBOARD_FOCUS TRUE)
 adi_add_clap(Still filter CHECKED_STATE DISPLAY_NAME "ADI-Still")
 
 juce_generate_juce_header(Still)

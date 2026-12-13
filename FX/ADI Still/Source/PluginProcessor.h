@@ -1,5 +1,7 @@
 #pragma once
 #include "../../../Shared/CheckedStateProcessor.h"
+#include "../../../Shared/ComparisonSlots.h"
+#include "../../../Shared/PeakReadoutReset.h"
 
 #include <juce_audio_processors/juce_audio_processors.h>
 #include "ResonanceEngine.h"
@@ -30,6 +32,13 @@ public:
     bool restoreState(const void* data, int sizeInBytes) override;
     juce::AudioProcessorParameter* getBypassParameter() const override;
     still::Parameters readParameters() const noexcept;
+    int activeComparisonSlot() const noexcept { return comparison.activeSlot(); }
+    void selectComparisonSlot(int slot);
+    void copyComparisonSlot() { comparison.copyCurrentToOther(*this); }
+    float heldOutputPeak() const noexcept { return outputPeakHold.load(); }
+    float heldReduction() const noexcept { return reductionHold.load(); }
+    void resetOutputPeakHold() noexcept { outputPeakHold.reset(); }
+    void resetReductionHold() noexcept { reductionHold.reset(); }
     juce::Point<int> editorSize { 1120, 760 };
 
     juce::AudioProcessorValueTreeState parameters;
@@ -42,5 +51,8 @@ private:
     void process(juce::AudioBuffer<float>& buffer, bool forceBypass);
     std::array<std::atomic<float>*, 49> rawParameters {};
     std::array<juce::AudioParameterFloat*, 49> floatParameters {};
+    adi::ParameterComparisonSlots comparison;
+    adi::AtomicPeakHold outputPeakHold;
+    adi::AtomicPeakHold reductionHold;
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(StillAudioProcessor)
 };

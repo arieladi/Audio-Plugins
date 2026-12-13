@@ -4,6 +4,7 @@
 #include "../Source/Engines/TriggerKey.h"
 #include "../Source/adi/mix/compressor/ControlMapping.hpp"
 #include <cmath>
+#include <clocale>
 #include <algorithm>
 #include <iostream>
 #include <set>
@@ -495,6 +496,192 @@ int main() {
       require(!restoreSeed(*seedXml) && readSeed() == "4294967295", "Invalid seed leaves earlier state intact");
       seedXml->removeAttribute("modulationSeed");
       require(restoreSeed(*seedXml) && readSeed() == "4294967295", "Previous state retains the instance seed");
+    }
+  }
+  {
+    // Suite basics: Ctrl/Cmd+Z undo/redo, Ctrl/Cmd+click knob reset, meter peak reset, A/B state persistence.
+    auto findButton = [](juce::Component& root, const juce::String& label) -> juce::TextButton* {
+      for (auto* child : root.getChildren())
+        if (auto* b = dynamic_cast<juce::TextButton*>(child); b != nullptr && b->getButtonText() == label)
+          return b;
+      return nullptr;
+    };
+    auto findSlider = [](juce::Component& root, const juce::String& name) -> juce::Slider* {
+      for (auto* child : root.getChildren()) {
+        if (auto* s = dynamic_cast<juce::Slider*>(child); s != nullptr && s->getName() == name)
+          return s;
+        for (auto* nested : child->getChildren())
+          if (auto* s = dynamic_cast<juce::Slider*>(nested); s != nullptr && s->getName() == name)
+            return s;
+      }
+      return nullptr;
+    };
+    auto makeClick = [](juce::Component& target, juce::Point<float> pos, int mods) {
+      const auto now = juce::Time::getCurrentTime();
+      return juce::MouseEvent(juce::Desktop::getInstance().getMainMouseSource(), pos,
+          juce::ModifierKeys(mods | juce::ModifierKeys::leftButtonModifier), 1.f, 0.f, 0.f, 0.f, 0.f,
+          &target, &target, now, pos, now, 1, false);
+    };
+    adic::Processor basics;
+    basics.prepareToPlay(48000., 256);
+    auto* thresh = basics.state.getParameter(adic::ids[adic::threshold]);
+    const float defaultNorm = thresh->getDefaultValue();
+    std::unique_ptr<juce::AudioProcessorEditor> ui(basics.createEditor());
+    require(ui != nullptr && ui->getWantsKeyboardFocus(), "ADI-C editor wants keyboard focus");
+    if (ui) {
+      ui->setSize(1100, 680);
+      auto* knob = findSlider(*ui, "Threshold");
+      require(knob != nullptr, "ADI-C Threshold knob exists");
+      if (knob) {
+        basics.state.copyState();
+        basics.undo.clearUndoHistory();
+        basics.undo.beginNewTransaction("Edit threshold");
+        thresh->beginChangeGesture();
+        thresh->setValueNotifyingHost(thresh->convertTo0to1(-36.f));
+        thresh->endChangeGesture();
+        basics.state.copyState();
+        require(ui->keyPressed(juce::KeyPress('z', juce::ModifierKeys::commandModifier, 0)) &&
+                std::abs(thresh->getValue() - defaultNorm) < 1.e-5f,
+                "ADI-C Ctrl/Cmd+Z undoes edit");
+        require(ui->keyPressed(juce::KeyPress('Z', juce::ModifierKeys::commandModifier | juce::ModifierKeys::shiftModifier, 0)) &&
+                std::abs(basics.state.getRawParameterValue(adic::ids[adic::threshold])->load() + 36.f) < .05f,
+                "ADI-C Ctrl/Cmd+Shift+Z redoes edit");
+        knob->mouseDown(makeClick(*knob, knob->getLocalBounds().getCentre().toFloat(),
+                                  juce::ModifierKeys::commandModifier));
+        require(std::abs(thresh->getValue() - defaultNorm) < 1.e-5f,
+                "ADI-C Ctrl/Cmd+click resets knob to default");
+      }
+      // Meter peak click reset.
+      juce::Component* graphComp = nullptr;
+      for (auto* child : ui->getChildren())
+        if (child->getName() == "Compression displays") graphComp = child;
+      require(graphComp != nullptr, "ADI-C graph exists");
+      if (graphComp) {
+        basics.watchMeters.store(true);
+        juce::AudioBuffer<float> tone(2, 256);
+        juce::MidiBuffer events;
+        for (int block = 0; block < 24; ++block) {
+          for (int ch = 0; ch < 2; ++ch)
+            for (int i = 0; i < 256; ++i)
+              tone.setSample(ch, i, .5f * std::sin(float(block * 256 + i) * .15f));
+          basics.processBlock(tone, events);
+        }
+        const auto beforeImg = graphComp->createComponentSnapshot(graphComp->getLocalBounds());
+        const auto gb = graphComp->getLocalBounds();
+        const float meterW = float(gb.getWidth()) * .16f;
+        const juce::Rectangle<int> metersRect(gb.getRight() - int(meterW), gb.getY(), int(meterW), gb.getHeight());
+        const juce::Point<float> outPeakPos(float(metersRect.getX() + metersRect.getWidth() / 3),
+                                            float(metersRect.getBottom() - 12));
+        graphComp->mouseDown(makeClick(*graphComp, outPeakPos, 0));
+        const auto afterImg = graphComp->createComponentSnapshot(graphComp->getLocalBounds());
+        int diffPixels = 0;
+        for (int y = metersRect.getBottom() - 24; y < metersRect.getBottom(); ++y)
+          for (int x = metersRect.getX(); x < metersRect.getRight(); ++x)
+            if (beforeImg.getPixelAt(x, y) != afterImg.getPixelAt(x, y)) ++diffPixels;
+        require(diffPixels >= 8, "ADI-C clicking meter peak readout resets held peak");
+        basics.watchMeters.store(false);
+      }
+      // A/B slots survive editor close/reopen and getStateInformation/restoreState.
+      auto* btnA = findButton(*ui, "A");
+      auto* btnB = findButton(*ui, "B");
+      require(btnA != nullptr && btnB != nullptr, "ADI-C A/B buttons exist");
+      if (btnA && btnB) {
+        thresh->setValueNotifyingHost(thresh->convertTo0to1(-30.f));
+        btnB->onClick();
+        require(std::abs(basics.state.getRawParameterValue(adic::ids[adic::threshold])->load() + 16.f) < .05f,
+                "ADI-C switching to B loads slot B");
+        thresh->setValueNotifyingHost(thresh->convertTo0to1(-42.f));
+        ui.reset();
+        ui.reset(basics.createEditor());
+        btnA = findButton(*ui, "A");
+        btnB = findButton(*ui, "B");
+        require(btnB != nullptr && btnB->getToggleState(), "ADI-C active slot B survives editor reopen");
+        btnA->onClick();
+        require(std::abs(basics.state.getRawParameterValue(adic::ids[adic::threshold])->load() + 30.f) < .05f,
+                "ADI-C slot A survives editor close/reopen");
+        btnB->onClick();
+        juce::MemoryBlock savedAb;
+        basics.getStateInformation(savedAb);
+        adic::Processor restoredAb;
+        require(restoredAb.restoreState(savedAb.getData(), static_cast<int>(savedAb.getSize())),
+                "ADI-C state with A/B slots restores");
+        std::unique_ptr<juce::AudioProcessorEditor> ui2(restoredAb.createEditor());
+        auto* btnA2 = findButton(*ui2, "A");
+        auto* btnB2 = findButton(*ui2, "B");
+        require(btnB2 != nullptr && btnB2->getToggleState() &&
+                std::abs(restoredAb.state.getRawParameterValue(adic::ids[adic::threshold])->load() + 42.f) < .05f,
+                "ADI-C restored state preserves active slot B");
+        btnA2->onClick();
+        require(std::abs(restoredAb.state.getRawParameterValue(adic::ids[adic::threshold])->load() + 30.f) < .05f,
+                "ADI-C restored state preserves inactive slot A");
+        // Legacy state without Comparison still loads, and malformed Comparison is rejected transactionally.
+        auto xml = juce::AudioProcessor::getXmlFromBinary(savedAb.getData(), static_cast<int>(savedAb.getSize()));
+        require(xml != nullptr && xml->getChildByName("Comparison") != nullptr, "ADI-C saves Comparison element");
+        if (xml) {
+          if (auto* cmp = xml->getChildByName("Comparison")) {
+            cmp->setAttribute("active", "9");
+            juce::MemoryBlock bad;
+            juce::AudioProcessor::copyXmlToBinary(*xml, bad);
+            require(!restoredAb.restoreState(bad.getData(), static_cast<int>(bad.getSize())) &&
+                    std::abs(restoredAb.state.getRawParameterValue(adic::ids[adic::threshold])->load() + 30.f) < .05f,
+                    "ADI-C malformed Comparison rejected transactionally");
+            xml->removeChildElement(cmp, true);
+            juce::MemoryBlock legacy;
+            juce::AudioProcessor::copyXmlToBinary(*xml, legacy);
+            require(restoredAb.restoreState(legacy.getData(), static_cast<int>(legacy.getSize())),
+                    "ADI-C legacy state without Comparison restores");
+          }
+        }
+        // Saved state with dot-decimal Comparison values must restore under comma-decimal LC_NUMERIC.
+        {
+          const std::string savedLocale = []() {
+            const char* current = std::setlocale(LC_NUMERIC, nullptr);
+            return current ? std::string(current) : std::string("C");
+          }();
+          bool commaActive = false;
+          for (const char* name : {"de_DE.UTF-8", "de_DE.utf8", "fr_FR.UTF-8", "fr_FR.utf8", "German_Germany.1252", "de-DE"}) {
+            if (std::setlocale(LC_NUMERIC, name) != nullptr) {
+              const auto* conv = std::localeconv();
+              if (conv != nullptr && conv->decimal_point != nullptr && conv->decimal_point[0] == ',') {
+                commaActive = true;
+                break;
+              }
+            }
+          }
+          if (commaActive) {
+            adic::Processor commaProc;
+            require(commaProc.restoreState(savedAb.getData(), static_cast<int>(savedAb.getSize())),
+                    "ADI-C restores saved Comparison state under comma-decimal LC_NUMERIC");
+            require(commaProc.activeComparisonSlot() == 1 &&
+                    std::abs(commaProc.state.getRawParameterValue(adic::ids[adic::threshold])->load() + 42.f) < .05f,
+                    "ADI-C comma-decimal restore keeps active slot B");
+            commaProc.selectComparisonSlot(0);
+            require(std::abs(commaProc.state.getRawParameterValue(adic::ids[adic::threshold])->load() + 30.f) < .05f,
+                    "ADI-C comma-decimal restore keeps inactive slot A");
+          }
+          std::setlocale(LC_NUMERIC, savedLocale.c_str());
+        }
+        // Undo/Redo after A/B switch must restore active slot and never destroy Slot B.
+        {
+          basics.selectComparisonSlot(0);
+          basics.selectComparisonSlot(1);
+          require(basics.activeComparisonSlot() == 1 &&
+                  std::abs(basics.state.getRawParameterValue(adic::ids[adic::threshold])->load() + 42.f) < .05f,
+                  "ADI-C switched A->B before Undo");
+          require(basics.undo.undo(), "ADI-C undoes A/B switch");
+          require(basics.activeComparisonSlot() == 0 &&
+                  std::abs(basics.state.getRawParameterValue(adic::ids[adic::threshold])->load() + 30.f) < .05f,
+                  "ADI-C Undo after A->B restores active slot A and its value");
+          basics.selectComparisonSlot(1);
+          require(basics.activeComparisonSlot() == 1 &&
+                  std::abs(basics.state.getRawParameterValue(adic::ids[adic::threshold])->load() + 42.f) < .05f,
+                  "ADI-C Slot B survives Undo after A->B");
+          require(basics.undo.undo() && basics.activeComparisonSlot() == 0 &&
+                  basics.undo.redo() && basics.activeComparisonSlot() == 1 &&
+                  std::abs(basics.state.getRawParameterValue(adic::ids[adic::threshold])->load() + 42.f) < .05f,
+                  "ADI-C Redo restores active slot B and its value");
+        }
+      }
     }
   }
   std::cout << failures << " failures\n";

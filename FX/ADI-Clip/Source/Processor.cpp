@@ -224,15 +224,30 @@ void ClipProcessor::apply(const Values &v, const juce::String &name)
 }
 void ClipProcessor::comparison(bool second)
 {
-    if (second == secondSlot)
+    const auto before = banks;
+    auto after = banks;
+    Values target{};
+    if (!after.switchSlot(second, values(), target))
         return;
-    (secondSlot ? slotB : slotA) = values();
-    apply(second ? slotB : slotA, "A/B");
-    secondSlot = second;
+    state.copyState();
+    undo.beginNewTransaction("A/B");
+    undo.perform(new adi::ComparisonBankUndoAction<adi::ComparisonBank<Values>>(banks, before, after));
+    for (int i = 0; i < count; ++i)
+    {
+        auto &p = parameter(i);
+        const float x = p.convertTo0to1(target[i]);
+        if (p.getValue() < x || p.getValue() > x)
+        {
+            p.beginChangeGesture();
+            p.setValueNotifyingHost(x);
+            p.endChangeGesture();
+        }
+    }
+    state.copyState();
 }
 void ClipProcessor::copyComparison()
 {
-    (secondSlot ? slotA : slotB) = values();
+    banks.copyToInactive(values());
 }
 void ClipProcessor::getStateInformation(juce::MemoryBlock &b)
 {
@@ -245,8 +260,11 @@ void ClipProcessor::getStateInformation(juce::MemoryBlock &b)
     tree.setProperty("displayMode", displayMode.load(), nullptr);
     tree.setProperty("displayScale", displayScale.load(), nullptr);
     tree.setProperty("tips", tipsEnabled.load(), nullptr);
-    tree.setProperty("comparison", secondSlot, nullptr);
+    tree.setProperty("comparison", banks.isSecond(), nullptr);
     auto a = juce::ValueTree("ComparisonA"), c = juce::ValueTree("ComparisonB");
+    const auto current = values();
+    const auto &slotA = banks.isSecond() ? banks.slotA() : current;
+    const auto &slotB = banks.isSecond() ? current : banks.slotB();
     for (int i = 0; i < count; ++i)
     {
         a.setProperty(descriptors()[i].id, slotA[i], nullptr);
@@ -289,13 +307,14 @@ bool ClipProcessor::restoreState(const void *data, int bytes)
             slot[i] = std::isfinite(v) ? juce::jlimit(d.min, d.max, v) : d.initial;
         }
     };
-    readSlot("ComparisonA", slotA);
-    readSlot("ComparisonB", slotB);
+    Values restoredA = defaults(), restoredB = defaults();
+    readSlot("ComparisonA", restoredA);
+    readSlot("ComparisonB", restoredB);
     historyEnabled = (bool)tree.getProperty("history", true);
     displayMode=juce::jlimit(0,4,int(tree.getProperty("displayMode",0)));
     displayScale=juce::jlimit(0,6,int(tree.getProperty("displayScale",2)));
     tipsEnabled = (bool)tree.getProperty("tips", true);
-    secondSlot = (bool)tree.getProperty("comparison", false);
+    banks.restore(restoredA, restoredB, (bool)tree.getProperty("comparison", false));
     editorSize = {juce::jlimit(780, 2000, (int)tree.getProperty("width", 1080)),
                   juce::jlimit(428, 1400, (int)tree.getProperty("height", 720))};
     state.replaceState(tree);

@@ -1,6 +1,7 @@
 #include "../Source/DisplaySpectrum.h"
 #include "adi/mix/deesser/ControlMapping.hpp"
 #include <array>
+#include <clocale>
 #include <cmath>
 #include <iostream>
 #include <stdexcept>
@@ -138,6 +139,178 @@ void checkRate(double rate) {
   std::cout << rate << " Hz: fft " << spec.size << ", opposite-polarity "
             << peak << ", output " << out << ", inactive publication zero\n";
 }
+void checkSuiteBasics() {
+  auto findButton = [](juce::Component &root, const juce::String &label) -> juce::TextButton * {
+    for (auto *child : root.getChildren())
+      if (auto *b = dynamic_cast<juce::TextButton *>(child); b != nullptr && b->getButtonText() == label)
+        return b;
+    return nullptr;
+  };
+  auto findSlider = [](juce::Component &root, const juce::String &name) -> juce::Slider * {
+    for (auto *child : root.getChildren()) {
+      if (auto *s = dynamic_cast<juce::Slider *>(child); s != nullptr && s->getName() == name)
+        return s;
+      for (auto *nested : child->getChildren())
+        if (auto *s = dynamic_cast<juce::Slider *>(nested); s != nullptr && s->getName() == name)
+          return s;
+    }
+    return nullptr;
+  };
+  auto makeClick = [](juce::Component &target, juce::Point<float> pos, int mods) {
+    const auto now = juce::Time::getCurrentTime();
+    return juce::MouseEvent(juce::Desktop::getInstance().getMainMouseSource(), pos,
+        juce::ModifierKeys(mods | juce::ModifierKeys::leftButtonModifier), 1.f, 0.f, 0.f, 0.f, 0.f,
+        &target, &target, now, pos, now, 1, false);
+  };
+  Processor p;
+  p.prepareToPlay(48000., 256);
+  auto *rangeParam = p.state.getParameter(ids[range]);
+  const float defaultRange = rangeParam->getDefaultValue();
+  std::unique_ptr<juce::AudioProcessorEditor> ui(p.createEditor());
+  require(ui != nullptr && ui->getWantsKeyboardFocus(), "ADI-DS editor wants keyboard focus");
+  ui->setSize(1000, 660);
+  auto *knob = findSlider(*ui, "Range");
+  require(knob != nullptr, "ADI-DS Range knob exists");
+  p.state.copyState();
+  p.undo.clearUndoHistory();
+  p.undo.beginNewTransaction("Edit range");
+  rangeParam->beginChangeGesture();
+  rangeParam->setValueNotifyingHost(rangeParam->convertTo0to1(18.f));
+  rangeParam->endChangeGesture();
+  p.state.copyState();
+  require(ui->keyPressed(juce::KeyPress('z', juce::ModifierKeys::commandModifier, 0)) &&
+          std::abs(rangeParam->getValue() - defaultRange) < 1.e-5f,
+          "ADI-DS Ctrl/Cmd+Z undoes edit");
+  require(ui->keyPressed(juce::KeyPress('Z', juce::ModifierKeys::commandModifier | juce::ModifierKeys::shiftModifier, 0)) &&
+          std::abs(p.state.getRawParameterValue(ids[range])->load() - 18.f) < .05f,
+          "ADI-DS Ctrl/Cmd+Shift+Z redoes edit");
+  knob->mouseDown(makeClick(*knob, knob->getLocalBounds().getCentre().toFloat(),
+                            juce::ModifierKeys::commandModifier));
+  require(std::abs(rangeParam->getValue() - defaultRange) < 1.e-5f,
+          "ADI-DS Ctrl/Cmd+click resets knob to default");
+
+  // Meter peak click reset.
+  juce::Component *graphComp = nullptr;
+  for (auto *child : ui->getChildren())
+    if (child->getName() == "Spectrum, de-essing history and meters")
+      graphComp = child;
+  require(graphComp != nullptr, "ADI-DS graph exists");
+  p.setDisplaySubscribed(true);
+  juce::AudioBuffer<float> tone(2, 256);
+  juce::MidiBuffer events;
+  for (int block = 0; block < 24; ++block) {
+    for (int ch = 0; ch < 2; ++ch)
+      for (int i = 0; i < 256; ++i)
+        tone.setSample(ch, i, .5f * std::sin(float(block * 256 + i) * .25f));
+    p.processBlock(tone, events);
+  }
+  const auto beforeImg = graphComp->createComponentSnapshot(graphComp->getLocalBounds());
+  const auto metersRect = graphComp->getLocalBounds().removeFromRight(92);
+  const juce::Point<float> outPeakPos(float(metersRect.getX() + 78), float(metersRect.getBottom() - 11));
+  graphComp->mouseDown(makeClick(*graphComp, outPeakPos, 0));
+  const auto afterImg = graphComp->createComponentSnapshot(graphComp->getLocalBounds());
+  int diffPixels = 0;
+  for (int y = metersRect.getBottom() - 24; y < metersRect.getBottom(); ++y)
+    for (int x = metersRect.getX() + 60; x < metersRect.getRight(); ++x)
+      if (beforeImg.getPixelAt(x, y) != afterImg.getPixelAt(x, y)) ++diffPixels;
+  require(diffPixels >= 8, "ADI-DS clicking meter peak readout resets held peak");
+  p.setDisplaySubscribed(false);
+
+  // A/B slots survive editor close/reopen and getStateInformation/restoreState.
+  auto *btnA = findButton(*ui, "A");
+  auto *btnB = findButton(*ui, "B");
+  require(btnA != nullptr && btnB != nullptr, "ADI-DS A/B buttons exist");
+  rangeParam->setValueNotifyingHost(rangeParam->convertTo0to1(12.f));
+  btnB->onClick();
+  require(std::abs(p.state.getRawParameterValue(ids[range])->load() - 6.f) < .05f,
+          "ADI-DS switching to B loads slot B");
+  rangeParam->setValueNotifyingHost(rangeParam->convertTo0to1(20.f));
+  ui.reset();
+  ui.reset(p.createEditor());
+  btnA = findButton(*ui, "A");
+  btnB = findButton(*ui, "B");
+  require(btnB != nullptr && btnB->getToggleState(), "ADI-DS active slot B survives editor reopen");
+  btnA->onClick();
+  require(std::abs(p.state.getRawParameterValue(ids[range])->load() - 12.f) < .05f,
+          "ADI-DS slot A survives editor close/reopen");
+  btnB->onClick();
+  juce::MemoryBlock savedAb;
+  p.getStateInformation(savedAb);
+  Processor restored;
+  require(restored.restoreState(savedAb.getData(), static_cast<int>(savedAb.getSize())),
+          "ADI-DS state with A/B slots restores");
+  std::unique_ptr<juce::AudioProcessorEditor> ui2(restored.createEditor());
+  auto *btnA2 = findButton(*ui2, "A");
+  auto *btnB2 = findButton(*ui2, "B");
+  require(btnB2 != nullptr && btnB2->getToggleState() &&
+          std::abs(restored.state.getRawParameterValue(ids[range])->load() - 20.f) < .05f,
+          "ADI-DS restored state preserves active slot B");
+  btnA2->onClick();
+  require(std::abs(restored.state.getRawParameterValue(ids[range])->load() - 12.f) < .05f,
+          "ADI-DS restored state preserves inactive slot A");
+  auto xml = juce::AudioProcessor::getXmlFromBinary(savedAb.getData(), static_cast<int>(savedAb.getSize()));
+  require(xml != nullptr && xml->getChildByName("Comparison") != nullptr, "ADI-DS saves Comparison element");
+  auto *cmp = xml->getChildByName("Comparison");
+  cmp->setAttribute("active", "invalid");
+  juce::MemoryBlock bad;
+  juce::AudioProcessor::copyXmlToBinary(*xml, bad);
+  require(!restored.restoreState(bad.getData(), static_cast<int>(bad.getSize())) &&
+          std::abs(restored.state.getRawParameterValue(ids[range])->load() - 12.f) < .05f,
+          "ADI-DS malformed Comparison rejected transactionally");
+  xml->removeChildElement(cmp, true);
+  juce::MemoryBlock legacy;
+  juce::AudioProcessor::copyXmlToBinary(*xml, legacy);
+  require(restored.restoreState(legacy.getData(), static_cast<int>(legacy.getSize())),
+          "ADI-DS legacy state without Comparison restores");
+
+  // Saved state with dot-decimal Comparison values must restore under comma-decimal LC_NUMERIC.
+  {
+    const char *current = std::setlocale(LC_NUMERIC, nullptr);
+    const std::string savedLocale = current ? std::string(current) : std::string("C");
+    bool commaActive = false;
+    for (const char *name : {"de_DE.UTF-8", "de_DE.utf8", "fr_FR.UTF-8", "fr_FR.utf8", "German_Germany.1252", "de-DE"}) {
+      if (std::setlocale(LC_NUMERIC, name) != nullptr) {
+        const auto *conv = std::localeconv();
+        if (conv != nullptr && conv->decimal_point != nullptr && conv->decimal_point[0] == ',') {
+          commaActive = true;
+          break;
+        }
+      }
+    }
+    if (commaActive) {
+      Processor commaProc;
+      require(commaProc.restoreState(savedAb.getData(), static_cast<int>(savedAb.getSize())),
+              "ADI-DS restores saved Comparison state under comma-decimal LC_NUMERIC");
+      require(commaProc.activeComparisonSlot() == 1 &&
+              std::abs(commaProc.state.getRawParameterValue(ids[range])->load() - 20.f) < .05f,
+              "ADI-DS comma-decimal restore keeps active slot B");
+      commaProc.selectComparisonSlot(0);
+      require(std::abs(commaProc.state.getRawParameterValue(ids[range])->load() - 12.f) < .05f,
+              "ADI-DS comma-decimal restore keeps inactive slot A");
+    }
+    std::setlocale(LC_NUMERIC, savedLocale.c_str());
+  }
+  // Undo/Redo after A/B switch must restore active slot and never destroy Slot B.
+  {
+    p.selectComparisonSlot(0);
+    p.selectComparisonSlot(1);
+    require(p.activeComparisonSlot() == 1 &&
+            std::abs(p.state.getRawParameterValue(ids[range])->load() - 20.f) < .05f,
+            "ADI-DS switched A->B before Undo");
+    require(p.undo.undo(), "ADI-DS undoes A/B switch");
+    require(p.activeComparisonSlot() == 0 &&
+            std::abs(p.state.getRawParameterValue(ids[range])->load() - 12.f) < .05f,
+            "ADI-DS Undo after A->B restores active slot A and its value");
+    p.selectComparisonSlot(1);
+    require(p.activeComparisonSlot() == 1 &&
+            std::abs(p.state.getRawParameterValue(ids[range])->load() - 20.f) < .05f,
+            "ADI-DS Slot B survives Undo after A->B");
+    require(p.undo.undo() && p.activeComparisonSlot() == 0 &&
+            p.undo.redo() && p.activeComparisonSlot() == 1 &&
+            std::abs(p.state.getRawParameterValue(ids[range])->load() - 20.f) < .05f,
+            "ADI-DS Redo restores active slot B and its value");
+  }
+}
 } // namespace
 int main() {
   try {
@@ -145,6 +318,7 @@ int main() {
     for (double rate : {44100., 48000., 88200., 96000., 176400., 192000.,
                         352800., 384000., 705600., 768000.})
       checkRate(rate);
+    checkSuiteBasics();
     return 0;
   } catch (const std::exception &e) {
     std::cerr << e.what() << '\n';

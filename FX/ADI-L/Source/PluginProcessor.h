@@ -1,5 +1,6 @@
 #pragma once
 #include "../../../Shared/CheckedStateProcessor.h"
+#include "../../../Shared/ComparisonSlots.h"
 
 #include <juce_audio_processors/juce_audio_processors.h>
 #include "DspEngine.h"
@@ -120,7 +121,8 @@ private:
     std::array<juce::RangedAudioParameter*, adil::parameterCount> ranged{};
     std::array<float*, adil::MeterSnapshot::maximumChannels> mainPointers{};
     std::array<const float*, adil::MeterSnapshot::maximumChannels> detectorPointers{};
-    Snapshot initial{}, comparisonA{}, comparisonB{};
+    Snapshot initial{};
+    adi::ComparisonBank<Snapshot> comparison;
     std::atomic<bool> comparisonSecond{false};
     mutable juce::CriticalSection workflowMutex;
     juce::String currentPreset{"Init"};

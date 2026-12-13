@@ -1,4 +1,5 @@
 #pragma once
+#include "../../../Shared/ComparisonSlots.h"
 #include "../../../Shared/MeterColumnClock.h"
 #include "../../../Shared/MidiMappedProcessor.h"
 #include "Parameters.h"
@@ -33,6 +34,9 @@ public:
   juce::AudioProcessorEditor *createEditor() override;
   void getStateInformation(juce::MemoryBlock &) override;
   bool restoreState(const void *, int) override;
+  int activeComparisonSlot() const noexcept { return comparison.activeSlot(); }
+  void selectComparisonSlot(int slot);
+  void copyComparisonSlot() { comparison.copyCurrentToOther(*this); }
   juce::UndoManager undo;
   juce::AudioProcessorValueTreeState state;
   void setDisplaySubscribed(bool active) noexcept;
@@ -59,5 +63,6 @@ private:
   int capacity = 1, elapsed = 0;
   std::array<float, 6> peaks{};
   std::atomic<bool> recalled{false};
+  adi::ParameterComparisonSlots comparison;
 };
 } // namespace adids

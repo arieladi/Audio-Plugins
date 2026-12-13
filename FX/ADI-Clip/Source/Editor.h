@@ -1,6 +1,7 @@
-#include "DisplayHistory.h"
 #pragma once
+#include "DisplayHistory.h"
 #include "Processor.h"
+#include "../../../Shared/KnobReset.h"
 class ClipChoicePopup;
 class ClipChoice : public juce::ComboBox
 {
@@ -22,6 +23,12 @@ class ClipSlider : public juce::Slider
     bool pointerDragging = false;
     void mouseDown(const juce::MouseEvent &e) override
     {
+        if (adi::isCommandResetClick(e))
+        {
+            pointerDragging = false;
+            juce::Slider::mouseDown(e);
+            return;
+        }
         pointerDragging = true;
         juce::Slider::mouseDown(e);
         dragValue = getValue();
@@ -34,7 +41,7 @@ class ClipSlider : public juce::Slider
     }
     void mouseDrag(const juce::MouseEvent &e) override
     {
-        if (!isEnabled())
+        if (!isEnabled() || !pointerDragging)
             return;
         if (getSliderStyle() != RotaryHorizontalVerticalDrag)
         {
@@ -45,7 +52,7 @@ class ClipSlider : public juce::Slider
         lastPosition = e.position;
         dragValue = juce::jlimit(getMinimum(), getMaximum(),
                                  dragValue + (delta.x - delta.y) *
-                                                 (e.mods.isCtrlDown() ? finePerPixel : coarsePerPixel));
+                                                 ((e.mods.isShiftDown() || e.mods.isCtrlDown()) ? finePerPixel : coarsePerPixel));
         setValue(dragValue, juce::sendNotificationSync);
         if (getPeer() != nullptr)
             e.source.enableUnboundedMouseMovement(true, false);

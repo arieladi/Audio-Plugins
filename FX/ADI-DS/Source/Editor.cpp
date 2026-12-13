@@ -1,4 +1,7 @@
 #include "Editor.h"
+#include "../../../Shared/KnobReset.h"
+#include "../../../Shared/PeakReadoutReset.h"
+#include "../../../Shared/UndoShortcut.h"
 #include "DisplaySpectrum.h"
 #include <algorithm>
 #include <array>
@@ -95,6 +98,10 @@ struct Editor::Theme final : juce::LookAndFeel_V4 {
                centre.x + .78f * radius * std::sin(angle),
                centre.y - .78f * radius * std::cos(angle), 2.f);
   }
+
+  juce::Label *createSliderTextBox(juce::Slider &slider) override {
+    return adi::createCommandResetSliderTextBox(*this, slider);
+  }
 };
 
 struct Editor::Field final : juce::Component {
@@ -135,6 +142,7 @@ struct Editor::Field final : juce::Component {
                      (id == highPass || id == lowPass) ? blue : amber);
       knobBinding = std::make_unique<Tree::SliderAttachment>(ui.proc.state,
                                                              ids[id], knob);
+      adi::enableCommandClickReset(knob, *p);
       knob.textFromValueFunction = [p](double v) {
         return p->getText(p->convertTo0to1(static_cast<float>(v)), 32);
       };
@@ -229,10 +237,8 @@ struct Editor::Graph final : juce::Component {
     if (count > 0) {
       levels = intervalLevels;
       gr = std::max(0.f, -levelDb(intervalGain));
-      grHold = std::max(grHold, gr);
-      for (std::size_t k = 0; k < levels.size(); ++k)
-        peaks[k] = std::max(peaks[k], levels[k]);
     }
+    syncPeaks();
     const std::array<float, 7> current{ui.read(threshold),  ui.read(range),
                                        ui.read(highPass),   ui.read(lowPass),
                                        ui.read(bandMode),   ui.read(listenKey),
@@ -245,6 +251,25 @@ struct Editor::Graph final : juce::Component {
     }
     epoch = end;
     dirty = false;
+  }
+  void syncPeaks() {
+    const auto end = ui.proc.published.load(std::memory_order_acquire);
+    const auto count = std::min(end - peakSeen, Processor::columns);
+    for (unsigned i = 0; i < count; ++i) {
+      const auto c = column(end - count + i);
+      peaks[0] = std::max(peaks[0], c.inL);
+      peaks[1] = std::max(peaks[1], c.inR);
+      peaks[2] = std::max(peaks[2], c.outL);
+      peaks[3] = std::max(peaks[3], c.outR);
+      grHold = std::max(grHold, std::max(0.f, -levelDb(c.gain)));
+    }
+    peakSeen = end;
+  }
+  std::array<Box, 3> meterHoldZones() const {
+    const int x = meters.getX();
+    const int y = meters.getBottom() - 22;
+    return {Box{x - 4, y, 29, 22}, Box{x + 25, y, 40, 22},
+            Box{x + 65, y, 29, 22}};
   }
   float rangeY(float amount) const {
     return spectrum.getY() + spectrum.getHeight() * .4f * unit(amount / 24.f);
@@ -480,24 +505,37 @@ struct Editor::Graph final : juce::Component {
   void paint(juce::Graphics &g) override {
     if (spectrum.isEmpty() || history.isEmpty())
       return;
+    syncPeaks();
     drawSpectrum(g);
     drawHistory(g);
     drawMeters(g);
   }
   void mouseDown(const juce::MouseEvent &event) override {
     endDrag();
-    const auto p = event.position;
-    if (meters.contains(event.getPosition()) &&
-        p.y > float(meters.getBottom() - 24)) {
-      if (p.x < float(meters.getX() + 25))
-        peaks[0] = peaks[1] = 0.f;
-      else if (p.x > float(meters.getX() + 64))
-        peaks[2] = peaks[3] = 0.f;
-      else
-        grHold = 0.f;
-      repaint(meters);
+    const auto zones = meterHoldZones();
+    if (adi::handlePeakReadoutClick(
+            event,
+            adi::peakReadoutZone(zones[0],
+                                 [this] {
+                                   peaks[0] = peaks[1] = 0.f;
+                                   peakSeen = ui.proc.published.load(
+                                       std::memory_order_acquire);
+                                   repaint(meters);
+                                 }),
+            adi::peakReadoutZone(zones[1],
+                                 [this] {
+                                   grHold = 0.f;
+                                   peakSeen = ui.proc.published.load(
+                                       std::memory_order_acquire);
+                                   repaint(meters);
+                                 }),
+            adi::peakReadoutZone(zones[2], [this] {
+              peaks[2] = peaks[3] = 0.f;
+              peakSeen = ui.proc.published.load(std::memory_order_acquire);
+              repaint(meters);
+            })))
       return;
-    }
+    const auto p = event.position;
     if (history.contains(p) &&
         std::abs(p.y - levelY(history, ui.read(threshold), 60.f)) <= 10.f)
       drag = threshold;
@@ -548,7 +586,7 @@ struct Editor::Graph final : juce::Component {
   DisplaySpectrum analyser;
   Plot spectrum, history;
   Box meters;
-  unsigned epoch = 0, equalColumns = 0;
+  unsigned epoch = 0, equalColumns = 0, peakSeen = 0;
   Readout last{};
   std::array<float, 7> settings{};
   std::array<float, 4> levels{}, peaks{};
@@ -562,6 +600,7 @@ Editor::Editor(Processor &processor)
       theme(std::make_unique<Theme>()), graph(std::make_unique<Graph>(*this)) {
   setLookAndFeel(theme.get());
   setOpaque(true);
+  setWantsKeyboardFocus(true);
   for (int i = 0; i < controlCount; ++i) {
     auto &f = fields[static_cast<std::size_t>(i)];
     f = std::make_unique<Field>(*this, static_cast<Control>(i));
@@ -586,17 +625,22 @@ Editor::Editor(Processor &processor)
   };
   save.onClick = [this] { browsePreset(true); };
   presets.onChange = [this] { choosePreset(presets.getSelectedId()); };
-  undoButton.onClick = [this] { proc.undo.undo(); };
-  redoButton.onClick = [this] { proc.undo.redo(); };
+  undoButton.onClick = [this] {
+    graph->endDrag();
+    proc.state.copyState();
+    proc.undo.undo();
+    timerCallback();
+  };
+  redoButton.onClick = [this] {
+    graph->endDrag();
+    proc.state.copyState();
+    proc.undo.redo();
+    timerCallback();
+  };
   slotA.onClick = [this] { chooseSlot(0); };
   slotB.onClick = [this] { chooseSlot(1); };
-  copy.onClick = [this] {
-    proc.getStateInformation(
-        snapshots[static_cast<std::size_t>(1 - selectedSlot)]);
-  };
+  copy.onClick = [this] { proc.copyComparisonSlot(); };
   options.onClick = [this] { showOptions(); };
-  proc.getStateInformation(snapshots[0]);
-  snapshots[1] = snapshots[0];
   updateSlots();
   refreshPresets();
   const auto initialWidth = std::clamp(
@@ -629,6 +673,22 @@ void Editor::visibilityChanged() {
   }
   timerCallback();
   startTimerHz(20);
+}
+bool Editor::keyPressed(const juce::KeyPress &key) {
+  return adi::handleUndoRedoShortcut(
+      key,
+      [this] {
+        graph->endDrag();
+        proc.state.copyState();
+        proc.undo.undo();
+        timerCallback();
+      },
+      [this] {
+        graph->endDrag();
+        proc.state.copyState();
+        proc.undo.redo();
+        timerCallback();
+      });
 }
 float Editor::read(Control id) const {
   return proc.state.getRawParameterValue(ids[id])->load(
@@ -717,20 +777,16 @@ void Editor::showOptions() {
 }
 
 void Editor::updateSlots() {
-  slotA.setToggleState(selectedSlot == 0, juce::dontSendNotification);
-  slotB.setToggleState(selectedSlot == 1, juce::dontSendNotification);
-  copy.setButtonText(selectedSlot == 0 ? "Copy A to B" : "Copy B to A");
+  const int active = proc.activeComparisonSlot();
+  slotA.setToggleState(active == 0, juce::dontSendNotification);
+  slotB.setToggleState(active == 1, juce::dontSendNotification);
+  copy.setButtonText(active == 0 ? "Copy A to B" : "Copy B to A");
 }
 void Editor::chooseSlot(int target) {
-  if (target == selectedSlot)
-    return;
-  proc.getStateInformation(snapshots[static_cast<std::size_t>(selectedSlot)]);
-  const auto &other = snapshots[static_cast<std::size_t>(target)];
-  if (proc.restoreState(other.getData(), static_cast<int>(other.getSize()))) {
-    selectedSlot = target;
-    updateSlots();
-    timerCallback();
-  }
+  graph->endDrag();
+  proc.selectComparisonSlot(target);
+  updateSlots();
+  timerCallback();
 }
 void Editor::refreshPresets(const juce::File &selected) {
   presetFiles =
@@ -928,6 +984,7 @@ void Editor::timerCallback() {
     fields[id]->refresh();
   fields[ahead]->setEnabled(read(aheadOn) > .5f);
   fields[linkMode]->setEnabled(read(link) > .5f);
+  updateSlots();
   undoButton.setEnabled(proc.undo.canUndo());
   redoButton.setEnabled(proc.undo.canRedo());
   const bool enabled = read(display) > .5f;

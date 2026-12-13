@@ -36,7 +36,8 @@ ADILAudioProcessor::ADILAudioProcessor()
         {adil::transientLink, 75.0f}, {adil::truePeak, 0.0f}, {adil::outputLock, 1.0f}, {adil::noiseShape, 2.0f}}};
     for (const auto& [index, physical] : startupValues)
         ranged[index]->setValueNotifyingHost(ranged[index]->convertTo0to1(physical));
-    initial = comparisonA = comparisonB = capture();
+    initial = capture();
+    comparison.reset(initial);
     startTimerHz(100);
 }
 
@@ -306,24 +307,20 @@ void ADILAudioProcessor::selectComparison(bool useSecond)
     history.flushPendingGesture();
     std::vector<juce::RangedAudioParameter*> changed(ranged.begin(), ranged.end());
     auto gesture = history.begin(useSecond ? "Compare B" : "Compare A", changed);
-    Snapshot beforeA, beforeB, afterA, afterB, destination;
-    bool beforeSecond;
+    adi::ComparisonBank<Snapshot> before, after;
+    Snapshot destination;
     {
         const juce::ScopedLock lock(workflowMutex);
-        beforeSecond = comparisonSecond.load();
-        if (beforeSecond == useSecond) return;
-        beforeA = afterA = comparisonA;
-        beforeB = afterB = comparisonB;
-        (beforeSecond ? afterB : afterA) = capture();
-        destination = useSecond ? afterB : afterA;
+        before = comparison;
+        after = comparison;
+        if (!after.switchSlot(useSecond, capture(), destination)) return;
     }
     applySnapshotValues(*gesture, destination, true);
-    gesture->setStateChange([this, beforeA, beforeB, beforeSecond, afterA, afterB, useSecond](bool undo)
+    gesture->setStateChange([this, before, after](bool undo)
     {
         const juce::ScopedLock lock(workflowMutex);
-        comparisonA = undo ? beforeA : afterA;
-        comparisonB = undo ? beforeB : afterB;
-        comparisonSecond.store(undo ? beforeSecond : useSecond);
+        comparison = undo ? before : after;
+        comparisonSecond.store(comparison.isSecond());
     });
 }
 
@@ -331,7 +328,7 @@ void ADILAudioProcessor::copyComparison()
 {
     history.flushPendingGesture();
     const juce::ScopedLock lock(workflowMutex);
-    (comparisonSecond.load() ? comparisonA : comparisonB) = capture();
+    comparison.copyToInactive(capture());
 }
 
 bool ADILAudioProcessor::armMidiLearn(adil::ParameterIndex index)
@@ -415,9 +412,9 @@ void ADILAudioProcessor::getStateInformation(juce::MemoryBlock& destination)
     if (isPlaybackBudgetEnabled()) object->setProperty("playbackOversamplingBudget", true);
     object->setProperty("version", 1);
     object->setProperty("parameters", snapshotDocument(capture()));
-    object->setProperty("comparisonA", snapshotDocument(comparisonA));
-    object->setProperty("comparisonB", snapshotDocument(comparisonB));
-    object->setProperty("secondComparison", comparisonSecond.load());
+    object->setProperty("comparisonA", snapshotDocument(comparison.slotA()));
+    object->setProperty("comparisonB", snapshotDocument(comparison.slotB()));
+    object->setProperty("secondComparison", comparison.isSecond());
     object->setProperty("width", editorSize.x);
     object->setProperty("height", editorSize.y);
     object->setProperty("preset", currentPreset);
@@ -455,9 +452,8 @@ bool ADILAudioProcessor::restoreState(const void* data, int bytes)
         parameters.replaceState(state);
         playbackBudget.store(static_cast<bool>(document["playbackOversamplingBudget"]), std::memory_order_relaxed);
         const juce::ScopedLock lock(workflowMutex);
-        comparisonA = restoredA;
-        comparisonB = restoredB;
-        comparisonSecond.store(static_cast<bool>(document["secondComparison"]));
+        comparison.restore(restoredA, restoredB, static_cast<bool>(document["secondComparison"]));
+        comparisonSecond.store(comparison.isSecond());
         midiLearn.restore(restoredMappings);
         editorSize = {static_cast<int>(document["width"]), static_cast<int>(document["height"])};
         currentPreset = document["preset"].toString();

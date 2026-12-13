@@ -3,10 +3,10 @@
 #include <cerrno>
 #include <charconv>
 #include <cmath>
-#include <concepts>
 #include <cstdlib>
 #include <string>
 #include <type_traits>
+#include <utility>
 #if defined(__APPLE__)
 #include <xlocale.h>
 #elif defined(_WIN32)
@@ -19,6 +19,14 @@ namespace adi
 {
 namespace detail
 {
+template <typename Float, typename = void>
+struct HasFloatFromChars : std::false_type {};
+
+template <typename Float>
+struct HasFloatFromChars<Float, std::void_t<decltype(std::from_chars(
+    std::declval<const char*>(), std::declval<const char*>(), std::declval<Float&>()))>>
+    : std::true_type {};
+
 inline const char* scanDecimalFloat(const char* first, const char* last) noexcept
 {
     const char* p = first;
@@ -101,7 +109,7 @@ inline std::from_chars_result parseDecimalFloatFallback(const char* first, const
     errno = savedErrno;
 
     if (parsedEnd != source + length) return { first, std::errc::invalid_argument };
-    if (parseErrno == ERANGE && (!std::isfinite(parsed) || parsed == Float{0}))
+    if (parseErrno == ERANGE && (!std::isfinite(parsed) || (parsed <= Float{0} && parsed >= Float{0})))
         return { tokenEnd, std::errc::result_out_of_range };
     value = parsed;
     return { tokenEnd, std::errc{} };
@@ -111,7 +119,7 @@ inline std::from_chars_result parseDecimalFloatFallback(const char* first, const
 template <typename Float>
 inline std::from_chars_result fromCharsFloat(const char* first, const char* last, Float& value) noexcept
 {
-    if constexpr (requires(const char* a, const char* b, Float& v) { std::from_chars(a, b, v); })
+    if constexpr (detail::HasFloatFromChars<Float>::value)
         return std::from_chars(first, last, value);
     else
         return detail::parseDecimalFloatFallback(first, last, value);

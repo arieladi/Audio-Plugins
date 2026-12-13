@@ -3,6 +3,7 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <algorithm>
 #include <cstdint>
+#include <functional>
 #include <vector>
 
 class ParameterHistory final : public juce::ChangeBroadcaster
@@ -17,7 +18,8 @@ class ParameterHistory final : public juce::ChangeBroadcaster
     class Action final : public juce::UndoableAction
     {
     public:
-        explicit Action(std::vector<Change> values) : changes(std::move(values)) {}
+        Action(std::vector<Change> values, std::function<void(bool)> state = {})
+            : changes(std::move(values)), restoreState(std::move(state)) {}
 
         bool perform() override
         {
@@ -29,7 +31,7 @@ class ParameterHistory final : public juce::ChangeBroadcaster
         }
 
         bool undo() override { apply(true); return true; }
-        int getSizeInUnits() override { return static_cast<int>(changes.size()); }
+        int getSizeInUnits() override { return static_cast<int>(changes.size()) + (restoreState ? 1 : 0); }
 
     private:
         void apply(bool backwards)
@@ -38,11 +40,14 @@ class ParameterHistory final : public juce::ChangeBroadcaster
                 change.parameter->beginChangeGesture();
             for (const auto& change : changes)
                 change.parameter->setValueNotifyingHost(backwards ? change.before : change.after);
+            if (restoreState)
+                restoreState(backwards);
             for (const auto& change : changes)
                 change.parameter->endChangeGesture();
         }
 
         std::vector<Change> changes;
+        std::function<void(bool)> restoreState;
         bool alreadyApplied = true;
     };
 
@@ -71,7 +76,7 @@ public:
         {
             for (const auto& change : changes)
                 change.parameter->endChangeGesture();
-            history.finish(std::move(changes), name, generation);
+            history.finish(std::move(changes), std::move(stateChange), name, generation);
         }
 
         bool setValue(juce::RangedAudioParameter& parameter, float physicalValue)
@@ -92,10 +97,18 @@ public:
             return false;
         }
 
+        void setStateChange(std::function<void(bool)> state)
+        {
+            const juce::ScopedLock lock(history.mutex);
+            if (generation == history.generation)
+                stateChange = std::move(state);
+        }
+
     private:
         ParameterHistory& history;
         juce::String name;
         std::vector<Change> changes;
+        std::function<void(bool)> stateChange;
         uint64_t generation = 0;
         JUCE_DECLARE_NON_COPYABLE(Gesture)
     };
@@ -170,16 +183,17 @@ public:
     }
 
 private:
-    void finish(std::vector<Change> changes, const juce::String& name, uint64_t gestureGeneration)
+    void finish(std::vector<Change> changes, std::function<void(bool)> stateChange,
+                const juce::String& name, uint64_t gestureGeneration)
     {
         const juce::ScopedLock lock(mutex);
         --activeGestures;
         changes.erase(std::remove_if(changes.begin(), changes.end(),
             [](const Change& change) { return change.before == change.after; }), changes.end());
-        if (gestureGeneration == generation && !changes.empty())
+        if (gestureGeneration == generation && (!changes.empty() || stateChange))
         {
             manager.beginNewTransaction(name);
-            manager.perform(new Action(std::move(changes)));
+            manager.perform(new Action(std::move(changes), std::move(stateChange)));
         }
         sendChangeMessage();
     }

@@ -1,6 +1,7 @@
-#include "DisplayTelemetry.h"
 #pragma once
+#include "DisplayTelemetry.h"
 #include "../../../Shared/CheckedStateProcessor.h"
+#include "../../../Shared/ComparisonSlots.h"
 #include "Engine.h"
 #include "Loudness.h"
 class ClipProcessor final : public adi::CheckedStateProcessor, private juce::AudioProcessorValueTreeState::Listener
@@ -41,12 +42,23 @@ class ClipProcessor final : public adi::CheckedStateProcessor, private juce::Aud
     void apply(const adiclip::Values &, const juce::String &name);
     void comparison(bool second);
     void copyComparison();
-    bool comparisonB() const noexcept { return secondSlot; }
+    bool comparisonB() const noexcept { return banks.isSecond(); }
     bool savePreset(const juce::File &);
     bool loadPreset(const juce::File &);
     static float targetLufs(float index) noexcept { return -2.f - index; }
     bool applyLoudnessTarget();
-    void resetMeters(unsigned mask = 15) noexcept { meterReset.fetch_or(mask); }
+    void resetMeters(unsigned mask = 15) noexcept
+    {
+        meterReset.fetch_or(mask, std::memory_order_release);
+        if (mask & 1u)
+        {
+            integrated.store(adiclip::Loudness::silence, std::memory_order_relaxed);
+            momentary.store(adiclip::Loudness::silence, std::memory_order_relaxed);
+        }
+        if (mask & 2u) peakHold[0].store(0.f, std::memory_order_relaxed);
+        if (mask & 4u) peakHold[1].store(0.f, std::memory_order_relaxed);
+        if (mask & 8u) clipped.store(0.f, std::memory_order_relaxed);
+    }
     juce::UndoManager undo;
     juce::AudioProcessorValueTreeState state;
     std::array<std::atomic<float>, 4> meters{};
@@ -68,8 +80,7 @@ class ClipProcessor final : public adi::CheckedStateProcessor, private juce::Aud
     std::array<std::atomic<float> *, adiclip::count> raw{};
     std::array<juce::RangedAudioParameter *, adiclip::count> ranged{};
     std::array<juce::AudioParameterFloat *, adiclip::count> continuous{};
-    adiclip::Values slotA = adiclip::defaults(), slotB = adiclip::defaults();
-    bool secondSlot = false;
+    adi::ComparisonBank<adiclip::Values> banks{adiclip::defaults()};
     std::atomic<bool> resetPending{false}, prepared{false};
     std::atomic<bool> renderOffline{false}, playbackCeiling{true};
     int lastWheelIndex = -1;
