@@ -96,6 +96,42 @@ void checkRate(double rate)
     check(send.publish(stamp, a) && receive.read([](const auto&, auto, auto, auto){}), "reconnect failed");
 }
 
+void checkOneSampleCallbacks(double rate)
+{
+    TestMemory memory(rate);
+    SendRing send(memory.span()), receive(memory.span());
+    receive.listen(true);
+    const auto fullFrames = static_cast<std::uint64_t>(std::ceil(rate * 0.5));
+    AudioStamp stamp{5, 1000, 500, true, true, false, false, 0, false, 120.0, 0.0};
+    float sampleL = 0.0f, sampleR = 0.0f;
+    for (std::uint64_t i = 0; i < fullFrames; ++i)
+    {
+        sampleL = static_cast<float>((i % 1024) * 0.0005);
+        sampleR = -sampleL;
+        stamp.songSample = static_cast<std::int64_t>(1000 + i);
+        check(send.publish(stamp, std::span<const float>(&sampleL, 1), std::span<const float>(&sampleR, 1)),
+              "1-sample callback exhausted packet headers before audio capacity");
+    }
+    // The ring is now genuinely full of half a second of audio frames.
+    check(!send.publish(stamp, std::span<const float>(&sampleL, 1), std::span<const float>(&sampleR, 1)),
+          "1-sample publish succeeded past half-second frame capacity");
+
+    std::uint64_t readCount = 0;
+    while (receive.read([&](const AudioStamp& info, std::uint64_t sequence, AudioParts l, AudioParts r)
+    {
+        const float expectedL = static_cast<float>((readCount % 1024) * 0.0005);
+        check(sequence == readCount + 1, "1-sample sequence mismatch");
+        check(info.songSample == static_cast<std::int64_t>(1000 + readCount), "1-sample songSample mismatch");
+        check(l.first.size() + l.second.size() == 1 && r.first.size() + r.second.size() == 1,
+              "1-sample length mismatch");
+        const float gotL = !l.first.empty() ? l.first[0] : l.second[0];
+        const float gotR = !r.first.empty() ? r.first[0] : r.second[0];
+        check(gotL == expectedL && gotR == -expectedL, "1-sample audio mismatch");
+        ++readCount;
+    })) {}
+    check(readCount == fullFrames, "reader did not recover all 1-sample packets");
+}
+
 void checkConcurrent()
 {
     TestMemory memory(48000);
@@ -174,7 +210,10 @@ int main(int argc, char** argv)
     {
         if (argc == 3) return namedMapping(argv[1], argv[2]);
         for (const double rate : {44100.,48000.,88200.,96000.,176400.,192000.,352800.,384000.,705600.,768000.})
+        {
             checkRate(rate);
+            checkOneSampleCallbacks(rate);
+        }
         check(SendRing::bytesFor(0) == 0 && SendRing::bytesFor(NAN) == 0, "invalid size accepted");
         checkConcurrent();
         std::cout << SendRing::bytesFor(768000) << '\n';

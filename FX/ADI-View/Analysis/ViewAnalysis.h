@@ -53,9 +53,41 @@ struct ScopeSettings {
     bool completeWindow = false, clockEdges = false, phrase = false;
     bool operator==(const ScopeSettings&) const = default;
 };
+enum class SpectrumChannelMode : std::uint8_t { Combined = 0, LeftRight = 1, MidSide = 2 };
+struct SpectrumSettings {
+    int fftSize = 0; // 0 = auto (rate-scaled 4096 @ 48 kHz), or power of 2 in [1024, 65536]
+    double averagingSeconds = 0.; // 0 = instantaneous, up to 10 s exponential power averaging
+    SpectrumChannelMode channels = SpectrumChannelMode::Combined;
+    bool operator==(const SpectrumSettings&) const = default;
+    bool operator<(const SpectrumSettings& other) const noexcept {
+        if (fftSize != other.fftSize) return fftSize < other.fftSize;
+        if (averagingSeconds != other.averagingSeconds) return averagingSeconds < other.averagingSeconds;
+        return channels < other.channels;
+    }
+    bool isDefault() const noexcept {
+        return fftSize == 0 && averagingSeconds == 0. && channels == SpectrumChannelMode::Combined;
+    }
+};
+struct SpectrogramSettings {
+    double lowHz = 20.;
+    double highHz = 20000.;
+    double columnsPerSecond = 30.;
+    bool operator==(const SpectrogramSettings&) const = default;
+    bool operator<(const SpectrogramSettings& other) const noexcept {
+        if (lowHz != other.lowHz) return lowHz < other.lowHz;
+        if (highHz != other.highHz) return highHz < other.highHz;
+        return columnsPerSecond < other.columnsPerSecond;
+    }
+    bool isDefault() const noexcept {
+        return lowHz == 20. && highHz == 20000. && columnsPerSecond == 30.;
+    }
+};
 struct SpectrogramColumn {
     static constexpr std::size_t bands = 256;
     std::array<std::uint8_t,bands> level {}; // bottom to top, -96 to 0 dBFS
+    std::array<float,bands> db {}; // bottom to top, calibrated dBFS
+    float lowHz = 20.f, highHz = 20000.f;
+    bool hasDb = false;
     std::int64_t endSample = 0;
 };
 struct AnalysisSnapshot {
@@ -64,6 +96,8 @@ struct AnalysisSnapshot {
     std::int64_t firstSample = 0, endSample = 0; // contiguous stream, end exclusive
     double sampleRate = 0, binHz = 0;
     std::vector<float> spectrumDb;
+    std::vector<float> spectrumSecondaryDb;
+    SpectrumChannelMode spectrumChannels = SpectrumChannelMode::Combined;
     // Chronological, 30 columns per second. Retained immutable columns are shared between frames.
     std::vector<std::shared_ptr<const SpectrogramColumn>> spectrogram;
     std::vector<ScopeColumn> scope;
@@ -95,11 +129,13 @@ public:
     ~AnalysisEngine();
     AnalysisEngine(const AnalysisEngine&) = delete;
     AnalysisEngine& operator=(const AnalysisEngine&) = delete;
-    // These four methods belong to one analysis worker. An empty right span mirrors mono.
+    // These methods belong to one analysis worker. An empty right span mirrors mono.
     bool prepare(double sampleRate);
     void setDemand(std::uint32_t visible);
     bool setScope(const ScopeSettings& settings);
     void setScopeChannel(ScopeChannel);
+    bool setSpectrum(const SpectrumSettings& settings);
+    bool setSpectrogram(const SpectrogramSettings& settings);
     void process(std::span<const float> left, std::span<const float> right,
                  std::int64_t firstSample, std::uint64_t epoch, std::span<const float> scopeTrigger = {});
     void publish();

@@ -12,13 +12,41 @@
 namespace adi::view
 {
 inline constexpr std::uint32_t classicScopeDemand=1u<<16;
-inline constexpr std::uint32_t sumScopeDemand=1u<<17, differenceScopeDemand=1u<<18, configuredScopeDemand=1u<<19, filteredAnalysisDemand=1u<<20;
+inline constexpr std::uint32_t sumScopeDemand=1u<<17, differenceScopeDemand=1u<<18, configuredScopeDemand=1u<<19, filteredAnalysisDemand=1u<<20, configuredSpectrumDemand=1u<<21, configuredSpectrogramDemand=1u<<22;
+struct SpectrumRequest
+{
+    adiview::SpectrumSettings settings;
+    AnalysisBand band;
+    bool extended = false;
+    bool operator==(const SpectrumRequest&) const = default;
+    bool operator<(const SpectrumRequest& other) const noexcept
+    {
+        if (settings != other.settings) return settings < other.settings;
+        if (band != other.band) return band < other.band;
+        return extended < other.extended;
+    }
+};
+using SpectrumRequests = std::set<SpectrumRequest>;
+struct SpectrogramRequest
+{
+    adiview::SpectrogramSettings settings;
+    AnalysisBand band;
+    bool operator==(const SpectrogramRequest&) const = default;
+    bool operator<(const SpectrogramRequest& other) const noexcept
+    {
+        if (settings != other.settings) return settings < other.settings;
+        return band < other.band;
+    }
+};
+using SpectrogramRequests = std::set<SpectrogramRequest>;
 struct DisplayFrame
 {
     std::map<std::string,std::shared_ptr<const ClassicPicture>> classic;
     std::vector<LayerPicture> layers;
     std::map<AnalysisBand,std::vector<LayerPicture>> bandPictures;
     std::map<ScopeAcquisition,std::vector<LayerPicture>> scopeCaptures;
+    std::map<SpectrumRequest,std::vector<LayerPicture>> spectrumCaptures;
+    std::map<SpectrogramRequest,std::vector<LayerPicture>> spectrogramCaptures;
     std::shared_ptr<const adiview::AnalysisSnapshot> sumScope, differenceScope;
     std::array<ScopeWaveLayer,2> combinedWave;
     std::vector<FoundEndpoint> sources;
@@ -44,6 +72,8 @@ public:
     void setDemand(std::uint32_t);
     void setBands(std::shared_ptr<const BandRequests> value) { bands.store(std::move(value)); }
     void setScopes(std::shared_ptr<const ScopeRequests> value) { scopes.store(std::move(value)); }
+    void setSpectra(std::shared_ptr<const SpectrumRequests> value) { spectra.store(std::move(value)); }
+    void setSpectrograms(std::shared_ptr<const SpectrogramRequests> value) { spectrograms.store(std::move(value)); }
     void align(std::uint64_t source) { alignmentSource.store(source); alignmentRequest.fetch_add(1); }
     void setClassic(std::shared_ptr<const ClassicRequests> requests) { classic.store(std::move(requests)); }
     std::shared_ptr<const DisplayFrame> frame() const { return displayed.load(); }
@@ -58,6 +88,8 @@ private:
     adiview::AtomicSharedPtr<const ClassicRequests> classic;
     adiview::AtomicSharedPtr<const ScopeRequests> scopes;
     adiview::AtomicSharedPtr<const BandRequests> bands;
+    adiview::AtomicSharedPtr<const SpectrumRequests> spectra;
+    adiview::AtomicSharedPtr<const SpectrogramRequests> spectrograms;
     std::atomic<std::uint64_t> alignmentSource {};
     std::atomic<unsigned> alignmentRequest {};
     std::thread thread;

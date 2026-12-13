@@ -59,47 +59,143 @@ adi::dsp::TriggeredScope::Settings acquisition(double rate, const ScopeSettings&
     return s;
 }
 struct SpectrumHistory {
-    explicit SpectrumHistory(double rate)
-      : fft(1 << std::clamp(static_cast<int>(std::lround(std::log2(rate * (4096. / 48000.)))), 5, 16)),
-        rings {std::vector<float>(fft.size()), std::vector<float>(fft.size())},
-        magnitudes {std::vector<float>(fft.bins()), std::vector<float>(fft.bins())} {
-        if (!fft.valid()) throw std::runtime_error("Spectrum plan could not be prepared");
+    static int resolvedFftSize(double rate, int requested) noexcept {
+        if (requested > 0) return requested;
+        return 1 << std::clamp(static_cast<int>(std::lround(std::log2(rate * (4096. / 48000.)))), 5, 16);
     }
+    static double upperForDemand(std::uint32_t demand) noexcept {
+        return (demand & ExtendedSpectrum) ? 48000. : (demand & Spectrum) ? spectrumDisplayUpperHz : ((demand & Bars) ? 22500. : 20000.);
+    }
+    SpectrumHistory(double rate, const SpectrumSettings& cfg)
+      : settings(cfg),
+        fft(resolvedFftSize(rate, cfg.fftSize)),
+        rings {std::vector<float>(static_cast<std::size_t>(fft.size())), std::vector<float>(static_cast<std::size_t>(fft.size()))},
+        magnitudes {std::vector<float>(static_cast<std::size_t>(fft.bins())), std::vector<float>(static_cast<std::size_t>(fft.bins()))} {
+        if (!fft.valid()) throw std::runtime_error("Spectrum plan could not be prepared");
+        if (settings.averagingSeconds > 0.) {
+            avgPower[0].assign(static_cast<std::size_t>(fft.bins()), 0.);
+            if (settings.channels != SpectrumChannelMode::Combined)
+                avgPower[1].assign(static_cast<std::size_t>(fft.bins()), 0.);
+        }
+    }
+    SpectrumSettings settings;
     adi::dsp::Spectrum fft;
     std::array<std::vector<float>, 2> rings;
     std::array<std::vector<float>, 2> magnitudes;
+    std::array<std::vector<double>, 2> avgPower;
     std::vector<float> barsScratch;
-    std::size_t next = 0, filled = 0;
+    std::size_t next = 0, filled = 0, avgCount = 0;
+    double avgElapsed = 0.;
+    bool hasAverage = false;
+    void reset() noexcept {
+        next = filled = avgCount = 0;
+        avgElapsed = 0.;
+        hasAverage = false;
+        std::fill(avgPower[0].begin(), avgPower[0].end(), 0.);
+        std::fill(avgPower[1].begin(), avgPower[1].end(), 0.);
+    }
     void push(std::span<const float> left, std::span<const float> right) {
         auto remaining = left.size();
+        const bool midSide = settings.channels == SpectrumChannelMode::MidSide;
         while (remaining > 0) {
-            auto n = std::min(remaining, rings[0].size() - next);
-            auto offset = left.size() - remaining;
-            std::copy_n(left.data() + offset, n, rings[0].data() + next);
-            std::copy_n(right.data() + offset, n, rings[1].data() + next);
+            const auto n = std::min(remaining, rings[0].size() - next);
+            const auto offset = left.size() - remaining;
+            if (midSide) {
+                for (std::size_t i = 0; i < n; ++i) {
+                    const float l = left[offset + i], r = right[offset + i];
+                    rings[0][next + i] = 0.5f * (l + r);
+                    rings[1][next + i] = 0.5f * (l - r);
+                }
+            } else {
+                std::copy_n(left.data() + offset, n, rings[0].data() + next);
+                std::copy_n(right.data() + offset, n, rings[1].data() + next);
+            }
             next += n;
             if (next == rings[0].size()) next = 0;
             remaining -= n;
         }
         filled = std::min(rings[0].size(), filled + left.size());
     }
+    std::size_t binCountFor(double rate, double upperHz) const noexcept {
+        const double step = fft.binHz(rate);
+        return upperHz > 0. ? std::min(magnitudes[0].size(),
+            static_cast<std::size_t>(std::ceil(upperHz / step)) + 2) : magnitudes[0].size();
+    }
+    void stepAverage(double rate, double dt, double upperHz) {
+        if (filled != rings[0].size()) return;
+        const auto count = binCountFor(rate, upperHz);
+        for (std::size_t lane = 0; lane < 2; ++lane)
+            fft.analyseRingPrefix(rings[lane], next, std::span(magnitudes[lane]).first(count));
+        const double coeff = hasAverage ? -std::expm1(-dt / settings.averagingSeconds) : 1.;
+        const bool split = settings.channels != SpectrumChannelMode::Combined;
+        for (std::size_t i = 0; i < count; ++i) {
+            const double l = magnitudes[0][i], r = magnitudes[1][i];
+            if (split) {
+                const double p0 = l * l, p1 = r * r;
+                avgPower[0][i] = (hasAverage && i < avgCount) ? avgPower[0][i] + coeff * (p0 - avgPower[0][i]) : p0;
+                avgPower[1][i] = (hasAverage && i < avgCount) ? avgPower[1][i] + coeff * (p1 - avgPower[1][i]) : p1;
+            } else {
+                const double p = 0.5 * (l * l + r * r);
+                avgPower[0][i] = (hasAverage && i < avgCount) ? avgPower[0][i] + coeff * (p - avgPower[0][i]) : p;
+            }
+        }
+        avgCount = std::max(avgCount, count);
+        hasAverage = true;
+    }
+    void push(std::span<const float> left, std::span<const float> right, double rate, std::uint32_t demand) {
+        if (settings.averagingSeconds <= 0.) {
+            push(left, right);
+            return;
+        }
+        const double interval = rate / 30.;
+        const double upperHz = upperForDemand(demand);
+        std::size_t pos = 0;
+        while (pos < left.size()) {
+            const auto remaining = static_cast<std::size_t>(std::max(1., std::round(interval - avgElapsed)));
+            const auto n = std::min(remaining, left.size() - pos);
+            push(left.subspan(pos, n), right.subspan(pos, n));
+            pos += n;
+            avgElapsed += static_cast<double>(n);
+            if (n != remaining) continue;
+            avgElapsed -= interval;
+            stepAverage(rate, interval / rate, upperHz);
+        }
+    }
     std::span<const float> calculate(AnalysisSnapshot& view, double upperHz = 0.) {
         view.binHz = fft.binHz(view.sampleRate);
+        view.spectrumChannels = settings.channels;
         if (filled != rings[0].size()) return {};
         // The two guard bins also cover fractional-bin interpolation at the upper edge.
-        const auto count=upperHz>0 ? std::min(magnitudes[0].size(),
-            static_cast<size_t>(std::ceil(upperHz/view.binHz))+2) : magnitudes[0].size();
+        const auto count = binCountFor(view.sampleRate, upperHz);
+        const bool split = settings.channels != SpectrumChannelMode::Combined;
+        auto& result = (view.demand & Spectrum) ? view.spectrumDb : barsScratch;
+        result.resize(count);
+        if (split && (view.demand & Spectrum)) view.spectrumSecondaryDb.resize(count);
+        else view.spectrumSecondaryDb.clear();
+
+        if (settings.averagingSeconds > 0. && hasAverage && avgCount >= count) {
+            for (std::size_t i = 0; i < count; ++i) {
+                result[i] = avgPower[0][i] > 0. ? readingDb(10. * std::log10(avgPower[0][i])) : floorDb;
+                if (split && (view.demand & Spectrum))
+                    view.spectrumSecondaryDb[i] = avgPower[1][i] > 0. ? readingDb(10. * std::log10(avgPower[1][i])) : floorDb;
+            }
+            return result;
+        }
         for (std::size_t lane = 0; lane < 2; ++lane) {
             const auto& ring = rings[lane];
             fft.analyseRingPrefix(ring, next, std::span(magnitudes[lane]).first(count));
         }
-        // A bars-only viewer publishes 30 values and reuses this worker's bin storage.
-        auto& result = (view.demand & Spectrum) ? view.spectrumDb : barsScratch;
-        result.resize(count);
-        for (std::size_t i = 0; i < result.size(); ++i) {
+        for (std::size_t i = 0; i < count; ++i) {
             const double l = magnitudes[0][i], r = magnitudes[1][i];
-            const auto power = 0.5 * (l*l + r*r);
-            result[i] = power > 0 ? readingDb(10 * std::log10(power)) : floorDb;
+            if (split) {
+                const double p0 = l * l, p1 = r * r;
+                result[i] = p0 > 0. ? readingDb(10. * std::log10(p0)) : floorDb;
+                if (view.demand & Spectrum)
+                    view.spectrumSecondaryDb[i] = p1 > 0. ? readingDb(10. * std::log10(p1)) : floorDb;
+            } else {
+                const auto power = 0.5 * (l * l + r * r);
+                result[i] = power > 0. ? readingDb(10. * std::log10(power)) : floorDb;
+            }
         }
         return result;
     }
@@ -107,18 +203,24 @@ struct SpectrumHistory {
 
 struct SonogramHistory {
     static constexpr std::size_t capacity = 240;
+    SpectrogramSettings settings;
+    double lowHz = 20., highHz = 20000.;
     std::array<std::shared_ptr<const SpectrogramColumn>,capacity> ring {};
     std::array<std::size_t,SpectrogramColumn::bands+1> edges {};
     size_t next = 0, count = 0;
     double elapsed = 0;
     AnalysisSnapshot latest;
-    SonogramHistory(double rate, SpectrumHistory& source) {
+    SonogramHistory(double rate, SpectrumHistory& source, const SpectrogramSettings& cfg)
+      : settings(cfg) {
         latest.sampleRate=rate;
         latest.demand=Spectrum;
         const double step=source.fft.binHz(rate);
-        const double limit=std::min(20000.,rate*.5);
+        const double nyquist=rate*.5;
+        lowHz=std::min(settings.lowHz,nyquist*.8);
+        highHz=std::clamp(settings.highHz,lowHz*1.25,nyquist);
         for (size_t i=0;i<edges.size();++i)
-            edges[i]=std::min(static_cast<size_t>(source.fft.bins()-1),static_cast<size_t>(std::lround(20.*std::pow(limit/20.,double(i)/SpectrogramColumn::bands)/step)));
+            edges[i]=std::min(static_cast<size_t>(source.fft.bins()-1),
+                static_cast<size_t>(std::lround(lowHz*std::pow(highHz/lowHz,double(i)/SpectrogramColumn::bands)/step)));
     }
     void reset() {
         ring.fill(nullptr);
@@ -127,7 +229,8 @@ struct SonogramHistory {
         latest.spectrumDb.clear();
     }
     void push(SpectrumHistory& source, std::span<const float> l,std::span<const float> r,std::int64_t first, std::uint32_t demand) {
-        const double interval=latest.sampleRate/30.;
+        const double interval=latest.sampleRate/settings.columnsPerSecond;
+        const double upperHz=std::max(highHz,(demand & ExtendedSpectrum) ? 48000. : (demand & Spectrum) ? spectrumDisplayUpperHz : ((demand & Bars) ? 22500. : 20000.));
         size_t pos=0;
         while (pos<l.size()) {
             const auto remaining=static_cast<size_t>(std::max(1.,std::round(interval-elapsed)));
@@ -136,15 +239,23 @@ struct SonogramHistory {
             pos+=n; elapsed+=double(n);
             if (n!=remaining) continue;
             elapsed-=interval;
-            const auto bins=source.calculate(latest,(demand & ExtendedSpectrum) ? 48000. : (demand & Spectrum) ? spectrumDisplayUpperHz : ((demand & Bars) ? 22500. : 20000.));
+            const auto bins=source.calculate(latest,upperHz);
             if (bins.empty()) continue;
             auto column=std::make_shared<SpectrogramColumn>();
             column->endSample=first+static_cast<std::int64_t>(pos);
+            column->lowHz=static_cast<float>(lowHz);
+            column->highHz=static_cast<float>(highHz);
+            column->hasDb=true;
+            const std::size_t lastBin=bins.size()-1;
             for (size_t b=0;b<SpectrogramColumn::bands;++b) {
-                const auto begin=bins.begin()+static_cast<std::ptrdiff_t>(edges[b]);
-                const auto end=bins.begin()+static_cast<std::ptrdiff_t>(edges[b+1]+1);
-                const auto db=std::clamp(*std::max_element(begin,end),-96.f,0.f);
-                column->level[b]=static_cast<std::uint8_t>(std::lround((db+96.f)*(255.f/96.f)));
+                const auto firstBin=std::min(edges[b],lastBin);
+                const auto stopBin=std::min(edges[b+1],lastBin);
+                const auto begin=bins.begin()+static_cast<std::ptrdiff_t>(firstBin);
+                const auto end=bins.begin()+static_cast<std::ptrdiff_t>(std::max(firstBin,stopBin)+1);
+                const float rawDb=*std::max_element(begin,end);
+                column->db[b]=rawDb;
+                const auto clamped=std::clamp(rawDb,-96.f,0.f);
+                column->level[b]=static_cast<std::uint8_t>(std::lround((clamped+96.f)*(255.f/96.f)));
             }
             ring[next]=std::move(column);
             next=(next+1)%capacity;
@@ -343,6 +454,8 @@ struct AnalysisEngine::Impl {
     double rate = 0;
     std::uint32_t demand = 0;
     ScopeSettings scopeSettings;
+    SpectrumSettings spectrumSettings;
+    SpectrogramSettings spectrogramSettings;
     std::optional<std::int64_t> start;
     std::int64_t end = 0, scopeBase = 0, scopeSequence = 0;
     std::uint64_t epoch = 0;
@@ -364,7 +477,7 @@ struct AnalysisEngine::Impl {
     double phaseClock = 0;
     void reset() {
         start.reset();
-        if (spectrum) spectrum->next = spectrum->filled = 0;
+        if (spectrum) spectrum->reset();
         if (sonogram) sonogram->reset();
         if (scope) scope->reset();
         if (scopeRight) scopeRight->reset();
@@ -381,8 +494,8 @@ struct AnalysisEngine::Impl {
     }
     void configure(std::uint32_t requested) {
         if (rate > 0) {
-            if ((requested & (Spectrum | Bars | Spectrogram)) && !spectrum) spectrum = std::make_unique<SpectrumHistory>(rate);
-            if ((requested & Spectrogram) && !sonogram) sonogram = std::make_unique<SonogramHistory>(rate,*spectrum);
+            if ((requested & (Spectrum | Bars | Spectrogram)) && !spectrum) spectrum = std::make_unique<SpectrumHistory>(rate, spectrumSettings);
+            if ((requested & Spectrogram) && !sonogram) sonogram = std::make_unique<SonogramHistory>(rate,*spectrum,spectrogramSettings);
             if ((requested & Bars) && !bars) bars = std::make_unique<BarsHistory>(rate);
             if ((requested & Scope) && !scope) {
                 auto next = std::make_unique<adi::dsp::TriggeredScope>();
@@ -447,6 +560,8 @@ bool AnalysisEngine::prepare(double rate) {
     auto candidate = std::make_unique<Impl>();
     candidate->rate = rate;
     candidate->scopeSettings = impl->scopeSettings;
+    candidate->spectrumSettings = impl->spectrumSettings;
+    candidate->spectrogramSettings = impl->spectrogramSettings;
     candidate->configure(impl->demand);
     impl = std::move(candidate);
     publish();
@@ -483,6 +598,37 @@ void AnalysisEngine::setScopeChannel(ScopeChannel channel) {
     settings.channel=channel;
     setScope(settings);
 }
+bool AnalysisEngine::setSpectrum(const SpectrumSettings& settings) {
+    const bool validFft = settings.fftSize == 0
+        || (settings.fftSize >= 1024 && settings.fftSize <= 65536
+            && std::has_single_bit(static_cast<unsigned>(settings.fftSize)));
+    const bool validAvg = std::isfinite(settings.averagingSeconds)
+        && settings.averagingSeconds >= 0. && settings.averagingSeconds <= 10.;
+    const bool validMode = settings.channels <= SpectrumChannelMode::MidSide;
+    if (!validFft || !validAvg || !validMode) return false;
+    if (settings == impl->spectrumSettings) return true;
+    impl->spectrumSettings = settings;
+    impl->spectrum.reset();
+    impl->sonogram.reset();
+    impl->configure(impl->demand);
+    publish();
+    return true;
+}
+bool AnalysisEngine::setSpectrogram(const SpectrogramSettings& settings) {
+    const bool validFreq = std::isfinite(settings.lowHz) && std::isfinite(settings.highHz)
+        && settings.lowHz >= 5. && settings.lowHz <= 10000.
+        && settings.highHz >= 100. && settings.highHz <= 48000.
+        && settings.highHz >= settings.lowHz * 1.25;
+    const bool validSpeed = std::isfinite(settings.columnsPerSecond)
+        && settings.columnsPerSecond >= 5. && settings.columnsPerSecond <= 120.;
+    if (!validFreq || !validSpeed) return false;
+    if (settings == impl->spectrogramSettings) return true;
+    impl->spectrogramSettings = settings;
+    impl->sonogram.reset();
+    impl->configure(impl->demand);
+    publish();
+    return true;
+}
 void AnalysisEngine::process(std::span<const float> left, std::span<const float> right,
                              std::int64_t first, std::uint64_t epoch,std::span<const float> scopeTrigger) {
     auto& s = *impl;
@@ -505,7 +651,7 @@ void AnalysisEngine::process(std::span<const float> left, std::span<const float>
         const auto l = analysisSamples(left.subspan(pos,n), cleanLeft);
         const auto r = left.data() == right.data() ? l : analysisSamples(right.subspan(pos,n), cleanRight);
         if (s.sonogram) s.sonogram->push(*s.spectrum,l,r,first+static_cast<std::int64_t>(pos),s.demand);
-        else if (s.spectrum) s.spectrum->push(l, r);
+        else if (s.spectrum) s.spectrum->push(l, r, s.rate, s.demand);
         if (s.scope) {
             std::array<float,chunkSize> folded,foldedRight;
             std::span<const float> projected,second=r;

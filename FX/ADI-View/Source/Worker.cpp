@@ -227,6 +227,137 @@ struct Lane
         dirty=true;
     }
 };
+class ConfiguredSpectra {
+    struct Entry {
+        adiview::AnalysisEngine analysis;
+        AnalysisBandFilter filter;
+        double rate{};
+        std::uint64_t epoch{};
+        std::int64_t next{};
+        bool dirty{};
+    };
+    std::map<SpectrumRequest,std::map<std::uint64_t,Entry>> groups;
+    std::array<float,512> channelL{},channelR{};
+public:
+    bool empty() const noexcept { return groups.empty(); }
+    void subscribe(const SpectrumRequests* requests) {
+        if (!requests) { groups.clear(); return; }
+        std::erase_if(groups,[&](const auto& row){ return !requests->contains(row.first); });
+        for (const auto& request:*requests) groups.try_emplace(request);
+    }
+    void clearSources() { for (auto& [request,sources]:groups) sources.clear(); }
+    void keepSources(const auto& active) {
+        for (auto& [request,sources]:groups)
+            std::erase_if(sources,[&](const auto& row){ return !active.contains(row.first); });
+    }
+    void process(std::uint64_t id,double rate,std::int64_t first,std::uint64_t epoch,
+                 std::span<const float> left,std::span<const float> right) {
+        if (left.empty()) return;
+        if (right.empty()) right=left;
+        if (right.size()!=left.size()) return;
+        for (auto& [request,sources]:groups) {
+            auto& lane=sources[id];
+            if (lane.rate!=rate) {
+                if (!lane.analysis.prepare(rate) || !lane.analysis.setSpectrum(request.settings)) continue;
+                lane.analysis.setDemand(adiview::Spectrum | (request.extended ? adiview::ExtendedSpectrum : 0u));
+                if (request.band.enabled()) lane.filter.setup(request.band,rate);
+                lane.rate=rate;
+            }
+            if (request.band.enabled()) {
+                if (lane.next!=first || lane.epoch!=epoch) lane.filter.reset();
+                for (std::size_t offset=0;offset<left.size();) {
+                    const auto count=std::min(left.size()-offset,channelL.size());
+                    auto l=std::span(channelL).first(count),r=std::span(channelR).first(count);
+                    lane.filter.render(left.subspan(offset,count),right.subspan(offset,count),l,r);
+                    lane.analysis.process(l,r,first+static_cast<std::int64_t>(offset),epoch);
+                    offset+=count;
+                }
+            } else lane.analysis.process(left,right,first,epoch);
+            lane.next=first+static_cast<std::int64_t>(left.size());
+            lane.epoch=epoch;
+            lane.dirty=true;
+        }
+    }
+    bool publish() {
+        bool changed=false;
+        for (auto& [request,sources]:groups) for (auto& [id,lane]:sources) {
+            if (!lane.dirty) continue;
+            lane.analysis.publish();
+            lane.dirty=false;
+            changed=true;
+        }
+        return changed;
+    }
+    void pictures(std::uint64_t source,auto&& append) const {
+        for (const auto& [request,sources]:groups) {
+            const auto lane=sources.find(source);
+            if (lane!=sources.end()) append(request,lane->second.analysis.snapshot());
+        }
+    }
+};
+class ConfiguredSpectrograms {
+    struct Entry {
+        adiview::AnalysisEngine analysis;
+        AnalysisBandFilter filter;
+        double rate{};
+        std::uint64_t epoch{};
+        std::int64_t next{};
+        bool dirty{};
+    };
+    std::map<SpectrogramRequest,Entry> groups;
+    std::array<float,512> channelL{},channelR{};
+public:
+    bool empty() const noexcept { return groups.empty(); }
+    void subscribe(const SpectrogramRequests* requests) {
+        if (!requests) { groups.clear(); return; }
+        std::erase_if(groups,[&](const auto& row){ return !requests->contains(row.first); });
+        for (const auto& request:*requests) groups.try_emplace(request);
+    }
+    void clearSources() {
+        for (auto& [request,lane]:groups) { lane.rate=0.; lane.dirty=false; }
+    }
+    void process(double rate,std::int64_t first,std::uint64_t epoch,
+                 std::span<const float> left,std::span<const float> right) {
+        if (left.empty()) return;
+        if (right.empty()) right=left;
+        if (right.size()!=left.size()) return;
+        for (auto& [request,lane]:groups) {
+            if (lane.rate!=rate) {
+                if (!lane.analysis.prepare(rate) || !lane.analysis.setSpectrogram(request.settings)) continue;
+                lane.analysis.setDemand(adiview::Spectrogram | (request.settings.highHz>adiview::spectrumDisplayUpperHz ? adiview::ExtendedSpectrum : 0u));
+                if (request.band.enabled()) lane.filter.setup(request.band,rate);
+                lane.rate=rate;
+            }
+            if (request.band.enabled()) {
+                if (lane.next!=first || lane.epoch!=epoch) lane.filter.reset();
+                for (std::size_t offset=0;offset<left.size();) {
+                    const auto count=std::min(left.size()-offset,channelL.size());
+                    auto l=std::span(channelL).first(count),r=std::span(channelR).first(count);
+                    lane.filter.render(left.subspan(offset,count),right.subspan(offset,count),l,r);
+                    lane.analysis.process(l,r,first+static_cast<std::int64_t>(offset),epoch);
+                    offset+=count;
+                }
+            } else lane.analysis.process(left,right,first,epoch);
+            lane.next=first+static_cast<std::int64_t>(left.size());
+            lane.epoch=epoch;
+            lane.dirty=true;
+        }
+    }
+    bool publish() {
+        bool changed=false;
+        for (auto& [request,lane]:groups) {
+            if (!lane.dirty) continue;
+            lane.analysis.publish();
+            lane.dirty=false;
+            changed=true;
+        }
+        return changed;
+    }
+    void pictures(auto&& append) const {
+        for (const auto& [request,lane]:groups)
+            if (lane.rate>0.) append(request,lane.analysis.snapshot());
+    }
+};
 }
 Worker::Worker(Processor& p) : processor(p), thread([this]{run();}) {}
 Worker::~Worker()
@@ -245,6 +376,10 @@ void Worker::run()
     std::map<std::uint64_t,Lane> lanes;
     BandAnalysis filtered;
     std::shared_ptr<const BandRequests> previousBands;
+    ConfiguredSpectra configuredSpectra;
+    std::shared_ptr<const SpectrumRequests> previousSpectra;
+    ConfiguredSpectrograms configuredSpectrograms;
+    std::shared_ptr<const SpectrogramRequests> previousSpectrograms;
     std::map<std::string,ClassicLane> classicLanes;
     ClassicFilters classicFilters;
     std::map<ScopeAcquisition,std::map<std::uint64_t,Lane>> captures;
@@ -305,6 +440,18 @@ void Worker::run()
         if (requestedBands!=previousBands) {
             filtered.subscribe(requestedBands.get());
             previousBands=requestedBands;
+            changed=true;
+        }
+        const auto requestedSpectra=(mask & configuredSpectrumDemand) ? spectra.load() : nullptr;
+        if (requestedSpectra!=previousSpectra) {
+            configuredSpectra.subscribe(requestedSpectra.get());
+            previousSpectra=requestedSpectra;
+            changed=true;
+        }
+        const auto requestedSpectrograms=(mask & configuredSpectrogramDemand) ? spectrograms.load() : nullptr;
+        if (requestedSpectrograms!=previousSpectrograms) {
+            configuredSpectrograms.subscribe(requestedSpectrograms.get());
+            previousSpectrograms=requestedSpectrograms;
             changed=true;
         }
         const auto liveScopes=mask & configuredScopeDemand ? scopes.load() : nullptr;
@@ -400,6 +547,8 @@ void Worker::run()
             local={};
             storage={};
             filtered.clearSources();
+            configuredSpectra.clearSources();
+            configuredSpectrograms.clearSources();
             lanes.clear(); raw.clear(); waveAudio.clear(); combinedBookmarks={}; cursor.reset(); combined={}; resetCaptures();
             notes.clear();
             for (auto& entry:detectors) entry.second.clear();
@@ -493,6 +642,8 @@ void Worker::run()
                 if (live.empty() || trim.empty()) { raw.clear(); lanes.clear(); notes.clear(); }
                 else std::erase_if(raw,[&](const auto& entry){return entry.first && !live.contains(entry.first);});
                 filtered.clearSources();
+                configuredSpectra.clearSources();
+                configuredSpectrograms.clearSources();
                 trim=std::move(live); combined={}; resetCaptures(); changed=true;
             }
         }
@@ -525,7 +676,7 @@ void Worker::run()
                             if (mask & adiview::Scope) lane.engine.setScopeChannel(scopeChannels.at(0));
                             lane.feed(hz,mask,stamp,seq,l,r);
                         }
-                        if (midiWanted || ownDetector || shownSumDetector || wantsWave[0] || !filtered.empty()) {
+                        if (midiWanted || ownDetector || shownSumDetector || wantsWave[0] || !filtered.empty() || !configuredSpectra.empty() || !configuredSpectrograms.empty()) {
                             if (seq!=midiPacket || stamp.transportEpoch!=midiEpoch) { midiEnd=0; ++midiGeneration; }
                             midiPacket=seq+1; midiEpoch=stamp.transportEpoch;
                             midiStart=stamp.playing && stamp.hasSongSample ? stamp.songSample : midiEnd;
@@ -533,6 +684,14 @@ void Worker::run()
                             if (!filtered.empty()) {
                                 filtered.process(0,hz,midiStart,midiGeneration,l.first,r.first);
                                 if (!l.second.empty()) filtered.process(0,hz,midiStart+static_cast<std::int64_t>(l.first.size()),midiGeneration,l.second,r.second);
+                            }
+                            if (!configuredSpectra.empty()) {
+                                configuredSpectra.process(0,hz,midiStart,midiGeneration,l.first,r.first);
+                                if (!l.second.empty()) configuredSpectra.process(0,hz,midiStart+static_cast<std::int64_t>(l.first.size()),midiGeneration,l.second,r.second);
+                            }
+                            if (!configuredSpectrograms.empty()) {
+                                configuredSpectrograms.process(hz,midiStart,midiGeneration,l.first,r.first);
+                                if (!l.second.empty()) configuredSpectrograms.process(hz,midiStart+static_cast<std::int64_t>(l.first.size()),midiGeneration,l.second,r.second);
                             }
                             if (wantsWave[0]) {
                                 remember({ScopeMix::layers,0},midiStart,midiGeneration,l.first,r.first);
@@ -605,6 +764,7 @@ void Worker::run()
                 {
                     ++groupEpoch; cursor.reset(); generations=active; combined={}; resetCaptures(!master.songTime); changed=true;
                     filtered.keepSources(active);
+                    configuredSpectra.keepSources(active);
                     std::erase_if(lanes,[&](const auto& entry){return !active.contains(entry.first);});
                     std::erase_if(waveAudio,[&](const auto& row){return row.first.first!=ScopeMix::layers || !active.contains(row.first.second);});
                     combinedBookmarks={};
@@ -723,7 +883,7 @@ void Worker::run()
                     for (const auto& entry:active)
                     {
                         const auto id=entry.first;
-                        if (wantsWave[0] || !filtered.empty()) {
+                        if (wantsWave[0] || !filtered.empty() || !configuredSpectra.empty() || (!id && !configuredSpectrograms.empty())) {
                             auto from=*cursor;
                             const auto delay=id?trim.at(id):0;
                             while (from<end) {
@@ -731,6 +891,8 @@ void Worker::run()
                                 if (audio.left.empty()) break;
                                 if (wantsWave[0]) remember({ScopeMix::layers,id},from,groupEpoch,audio.left,audio.right);
                                 if (!filtered.empty()) filtered.process(id,hz,from,groupEpoch,audio.left,audio.right);
+                                if (!configuredSpectra.empty()) configuredSpectra.process(id,hz,from,groupEpoch,audio.left,audio.right);
+                                if (!id && !configuredSpectrograms.empty()) configuredSpectrograms.process(hz,from,groupEpoch,audio.left,audio.right);
                                 from+=static_cast<std::int64_t>(audio.left.size());
                             }
                         }
@@ -773,6 +935,8 @@ void Worker::run()
         for (auto& [request,bySource]:captures) for (auto& [id,lane]:bySource)
             if (lane.dirty) { lane.engine.publish(); lane.dirty=false; changed=true; }
         if (!filtered.empty()) changed|=filtered.publish();
+        if (!configuredSpectra.empty()) changed|=configuredSpectra.publish();
+        if (!configuredSpectrograms.empty()) changed|=configuredSpectrograms.publish();
         const auto pendingRequest=alignmentRequest.load();
         if (completed!=pendingRequest)
         {
@@ -811,6 +975,12 @@ void Worker::run()
             {
                 if (!filtered.empty()) filtered.pictures(id,[&](const auto& band,auto picture) {
                     frame->bandPictures[band].push_back({id,info.colour,info.name.data(),std::move(picture),{}});
+                });
+                if (!configuredSpectra.empty()) configuredSpectra.pictures(id,[&](const auto& req,auto picture) {
+                    frame->spectrumCaptures[req].push_back({id,info.colour,info.name.data(),std::move(picture),{}});
+                });
+                if (!id && !configuredSpectrograms.empty()) configuredSpectrograms.pictures([&](const auto& req,auto picture) {
+                    frame->spectrogramCaptures[req].push_back({0,info.colour,info.name.data(),std::move(picture),{}});
                 });
                 if (const auto lane=lanes.find(id);lane!=lanes.end()) {
                     auto picture=lane->second.engine.snapshot();
