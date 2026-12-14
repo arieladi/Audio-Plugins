@@ -7,6 +7,8 @@
 #include <bit>
 #include <chrono>
 #include <cmath>
+#include <condition_variable>
+#include <mutex>
 #include <numbers>
 #include <numeric>
 #include <thread>
@@ -266,11 +268,10 @@ struct FileAudition::Stream
     }
     ~Stream()
     {
-        stop.store(true);
-        seekRevision.fetch_add(1);
-        seekRevision.notify_one();
-        running.store(true);
-        running.notify_one();
+        stop.store(true, std::memory_order_release);
+        seekRevision.fetch_add(1, std::memory_order_release);
+        running.store(true, std::memory_order_release);
+        notifyProducer();
         if (thread.joinable())
             thread.join();
     }
@@ -305,12 +306,27 @@ struct FileAudition::Stream
     alignas(64) std::atomic<std::uint64_t> read{}, written{};
     std::atomic<bool> stop{}, running{true}, primed{}, ended{};
     std::atomic<int> failure{};
+    std::mutex wakeMutex;
+    std::condition_variable wakeCv;
     std::thread thread;
+    // Control thread only.
+    void notifyProducer()
+    {
+        { const std::lock_guard lock(wakeMutex); }
+        wakeCv.notify_one();
+    }
+    template <class Predicate>
+    void waitProducer(std::chrono::milliseconds timeout, Predicate &&ready)
+    {
+        std::unique_lock lock(wakeMutex);
+        wakeCv.wait_for(lock, timeout, std::forward<Predicate>(ready));
+    }
+    // Control thread only.
     void enable(bool value)
     {
-        running.store(value);
+        running.store(value, std::memory_order_release);
         if (value)
-            running.notify_one();
+            notifyProducer();
     }
     void publishCurve(std::unique_ptr<Analyser> &analyser, std::uint64_t consumed)
     {
@@ -379,16 +395,26 @@ struct FileAudition::Stream
         std::int64_t silentLead{};
         while (!stop.load(std::memory_order_relaxed) && generation.load() == startedAt)
         {
-            if (!running.load())
+            if (!running.load(std::memory_order_acquire))
             {
-                running.wait(false);
+                waitProducer(std::chrono::milliseconds(2), [&] {
+                    return stop.load(std::memory_order_acquire) || generation.load() != startedAt ||
+                           running.load(std::memory_order_acquire);
+                });
                 continue;
             }
             if (syncOffset)
             {
                 const auto requested=seekRevision.load(std::memory_order_acquire);
-                if(stop.load()) return;
-                if(!requested){seekRevision.wait(0u);continue;}
+                if(stop.load(std::memory_order_acquire)) return;
+                if(!requested)
+                {
+                    waitProducer(std::chrono::milliseconds(2), [&] {
+                        return stop.load(std::memory_order_acquire) || generation.load() != startedAt ||
+                               seekRevision.load(std::memory_order_acquire) != 0u;
+                    });
+                    continue;
+                }
                 if(preparedRevision!=requested)
                 {
                     const auto start=seekTo.load(std::memory_order_relaxed);
@@ -407,13 +433,19 @@ struct FileAudition::Stream
             if (eof && consumed == pos)
             {
                 if (!syncOffset) return;
-                seekRevision.wait(preparedRevision);
+                waitProducer(std::chrono::milliseconds(2), [&] {
+                    return stop.load(std::memory_order_acquire) || generation.load() != startedAt ||
+                           seekRevision.load(std::memory_order_acquire) != preparedRevision;
+                });
                 continue;
             }
             const auto available = eof ? 0 : capacity - static_cast<size_t>(pos - consumed);
             if (!available)
             {
-                std::this_thread::sleep_for(std::chrono::milliseconds(16));
+                waitProducer(std::chrono::milliseconds(8), [&] {
+                    return stop.load(std::memory_order_acquire) || generation.load() != startedAt ||
+                           (syncOffset && seekRevision.load(std::memory_order_acquire) != preparedRevision);
+                });
                 continue;
             }
             const auto n = std::min(available, size_t(512));
@@ -459,7 +491,7 @@ struct FileAudition::Match
         worker([this] { analyse(); }) {}
     ~Match()
     {
-        stopping.store(true);
+        stopping.store(true, std::memory_order_release);
         wakeWorker();
         worker.join();
     }
@@ -470,18 +502,20 @@ struct FileAudition::Match
     alignas(64) std::atomic<size_t> written{}, consumed{};
     std::atomic<int> channels{2};
     std::atomic<bool> stopping{};
-    std::atomic<unsigned> revision{};
-    void wakeWorker() noexcept
+    std::mutex wakeMutex;
+    std::condition_variable wakeCv;
+    // Control thread only.
+    void wakeWorker()
     {
-        revision.fetch_add(1,std::memory_order_release);
-        revision.notify_one();
+        { const std::lock_guard lock(wakeMutex); }
+        wakeCv.notify_one();
     }
     std::atomic<MatchState> state{MatchState::measuring};
     float resultDb{};
     // This watchdog is polled by the control thread even if the host suspends audio.
     size_t lastWritten{};
     std::chrono::steady_clock::time_point lastProgress = std::chrono::steady_clock::now();
-    MatchState poll() noexcept
+    MatchState poll()
     {
         const auto status = state.load(std::memory_order_acquire);
         if (status != MatchState::measuring)
@@ -492,29 +526,35 @@ struct FileAudition::Match
         {
             lastWritten = current;
             lastProgress = now;
+            wakeWorker();
         }
         else if (now - lastProgress >= std::chrono::seconds(2))
             finish(MatchState::interrupted);
         return state.load(std::memory_order_acquire);
     }
     std::thread worker;
-    void finish(MatchState result) noexcept
+    void setFinished(MatchState result) noexcept
     {
         auto expected = MatchState::measuring;
-        state.compare_exchange_strong(expected, result);
+        state.compare_exchange_strong(expected, result, std::memory_order_release);
+    }
+    // Control thread only.
+    void finish(MatchState result)
+    {
+        setFinished(result);
         wakeWorker();
     }
     void capture(const juce::AudioBuffer<float>& a, const Stream& stream,
                  std::uint64_t rd, std::uint64_t limit, bool ended) noexcept
     {
         const size_t pos = written.load(std::memory_order_relaxed);
-        if (pos == total || state.load() != MatchState::measuring) return;
+        if (pos == total || state.load(std::memory_order_acquire) != MatchState::measuring) return;
         const auto available = static_cast<size_t>(limit - rd);
         if (available == 0 && !ended && pos == 0) return;
         const size_t wanted = std::min(total - pos, static_cast<size_t>(a.getNumSamples()));
         if (available < wanted || wanted > ring.size() - (pos - consumed.load(std::memory_order_acquire)))
         {
-            finish(available < wanted && ended ? MatchState::tooShort : MatchState::interrupted);
+            setFinished(available < wanted && ended ? MatchState::tooShort : MatchState::interrupted);
             return;
         }
         const auto* left = a.getReadPointer(0);
@@ -529,8 +569,6 @@ struct FileAudition::Match
                 ring[(pos + i) & (ring.size() - 1)] = {{left[i], 0.f}, {.5f * (b.l + b.r), 0.f}};
         }
         written.store(pos + wanted, std::memory_order_release);
-        if (!pos || (pos / 512 != (pos+wanted) / 512) || pos+wanted==total)
-            wakeWorker();
     }
     void analyse()
     {
@@ -539,14 +577,17 @@ struct FileAudition::Match
         std::array<std::array<float,512>,4> planes;
         std::array<const float*,4> ptrs{planes[0].data(),planes[1].data(),planes[2].data(),planes[3].data()};
         size_t pos = 0;
-        while (!stopping.load() && state.load() == MatchState::measuring)
+        while (!stopping.load(std::memory_order_acquire) && state.load(std::memory_order_acquire) == MatchState::measuring)
         {
-            const unsigned before=revision.load(std::memory_order_acquire);
             const size_t available = written.load(std::memory_order_acquire) - pos;
             if (!available)
             {
-                if (!stopping.load() && state.load()==MatchState::measuring) revision.wait(before);
-
+                std::unique_lock lock(wakeMutex);
+                wakeCv.wait_for(lock, std::chrono::milliseconds(4), [&] {
+                    return stopping.load(std::memory_order_acquire) ||
+                           state.load(std::memory_order_acquire) != MatchState::measuring ||
+                           written.load(std::memory_order_acquire) != pos;
+                });
                 continue;
             }
             if (!pos)
@@ -568,9 +609,9 @@ struct FileAudition::Match
                 if (std::isfinite(diff))
                 {
                     resultDb = static_cast<float>(std::round(std::clamp(diff, -24., 6.) * 10.) / 10.);
-                    finish(MatchState::matched);
+                    setFinished(MatchState::matched);
                 }
-                else finish(MatchState::belowGate);
+                else setFinished(MatchState::belowGate);
                 return;
             }
         }
@@ -742,9 +783,19 @@ juce::String FileAudition::error() const
         return {};
     }
 }
+void FileAudition::resetAudio() noexcept
+{
+    mix = transitionMix = 0.;
+    previous[0] = previous[1] = 0.;
+    transition[0] = transition[1] = 0.;
+    fadingDry = false;
+    gainSteps = 0;
+    expectedSong.reset();
+}
 void FileAudition::process(juce::AudioBuffer<float> &audio, double hz, bool offline,
                            std::optional<std::int64_t> playingSample) noexcept
 {
+    juce::ScopedNoDenormals noDenormals;
     if(sync.armed())sync.capture(audio,hz,offline?std::nullopt:playingSample);
     if (!active.load(std::memory_order_acquire) && mix == 0. && transitionMix == 0.)
         return;
@@ -793,8 +844,7 @@ void FileAudition::process(juce::AudioBuffer<float> &audio, double hz, bool offl
                 rd=stream->written.load(std::memory_order_acquire);
                 stream->seekTo.store(target,std::memory_order_relaxed);
                 stream->seekRevision.fetch_add(1,std::memory_order_release);
-                stream->seekRevision.notify_one();
-                stream->enable(true);
+                stream->running.store(true,std::memory_order_release);
             }
             expectedSong=*playingSample+audio.getNumSamples();
             if(stream->readyRevision.load(std::memory_order_acquire)!=stream->seekRevision.load())

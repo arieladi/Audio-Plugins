@@ -44,16 +44,40 @@ bool Processor::isBusesLayoutSupported(const BusesLayout& buses) const
 }
 void Processor::prepareToPlay(double hz,int)
 {
+    resetPending.store(false,std::memory_order_relaxed);
     if (!isSend) {
         fileAudition.reset();
+        fileAudition.resetAudio();
         referenceMonitor.prepare(hz);
     }
     rate.store(hz);
     ++epoch;
     nextSample.reset();
     wasPlaying=false;
+    scopeNotePlusOne=0;
+    sendPeak.store(0.f,std::memory_order_relaxed);
+    sendRms.store(0.f,std::memory_order_relaxed);
 }
 void Processor::releaseResources() { rate.store(0); }
+void Processor::reset()
+{
+    resetPending.store(true,std::memory_order_release);
+    sendPeak.store(0.f,std::memory_order_relaxed);
+    sendRms.store(0.f,std::memory_order_relaxed);
+}
+void Processor::resetAudioState() noexcept
+{
+    if (!isSend) {
+        fileAudition.resetAudio();
+        referenceMonitor.resetAudio();
+    }
+    ++epoch;
+    nextSample.reset();
+    wasPlaying=false;
+    scopeNotePlusOne=0;
+    sendPeak.store(0.f,std::memory_order_relaxed);
+    sendRms.store(0.f,std::memory_order_relaxed);
+}
 void Processor::attachLocal(SendRing* replacement)
 {
     auto* old=local.exchange(replacement);
@@ -101,9 +125,21 @@ void Processor::publishScopeNotes(SendRing& tap,AudioStamp stamp,double hz,std::
     }
     publishUntil(left.size());
 }
+void Processor::processBlockBypassed(juce::AudioBuffer<float>& audio,juce::MidiBuffer& midi)
+{
+    juce::ScopedNoDenormals noDenormals;
+    midi.clear();
+    for (int ch=getTotalNumInputChannels(); ch<getTotalNumOutputChannels(); ++ch)
+        audio.clear(ch,0,audio.getNumSamples());
+    resetPending.store(false,std::memory_order_relaxed);
+    resetAudioState();
+}
 void Processor::processBlock(juce::AudioBuffer<float>& audio,juce::MidiBuffer& midi)
 {
+    juce::ScopedNoDenormals noDenormals;
     const juce::ScopeGuard consumeMidi([&]{midi.clear();});
+    if (resetPending.exchange(false,std::memory_order_acq_rel))
+        resetAudioState();
     if (audio.getNumSamples()==0 || audio.getNumChannels()==0) return;
     const auto count=static_cast<std::size_t>(audio.getNumSamples());
     std::span<const float> left(audio.getReadPointer(0),count);

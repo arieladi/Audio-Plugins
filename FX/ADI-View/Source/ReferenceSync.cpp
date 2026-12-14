@@ -4,6 +4,8 @@
 #include <bit>
 #include <chrono>
 #include <cmath>
+#include <condition_variable>
+#include <mutex>
 #include <pffft.h>
 #include <span>
 #include <thread>
@@ -189,8 +191,8 @@ struct ReferenceSync::Search
     }
     ~Search()
     {
-        state.store(State::interrupted);
-        state.notify_one();
+        state.store(State::interrupted, std::memory_order_release);
+        wakeWorker();
         worker.join();
     }
     const juce::String filePath;
@@ -203,28 +205,35 @@ struct ReferenceSync::Search
     std::chrono::steady_clock::time_point lastProgress = std::chrono::steady_clock::now();
     size_t lastCount{};
     double offset{};
+    std::mutex wakeMutex;
+    std::condition_variable wakeCv;
     std::thread worker;
-    void interrupt()
+    // Control thread only.
+    void wakeWorker()
+    {
+        { const std::lock_guard lock(wakeMutex); }
+        wakeCv.notify_one();
+    }
+    void markInterrupted() noexcept
     {
         auto listening = State::listening;
-        if (state.compare_exchange_strong(listening, State::interrupted))
-            state.notify_one();
+        state.compare_exchange_strong(listening, State::interrupted, std::memory_order_release);
     }
-    void add(const juce::AudioBuffer<float> &a, double hz, std::optional<std::int64_t> position)
+    void add(const juce::AudioBuffer<float> &a, double hz, std::optional<std::int64_t> position) noexcept
     {
-        if (state.load() != State::listening)
+        if (state.load(std::memory_order_acquire) != State::listening)
             return;
         if (!position || hz != sampler.rate ||
             (expected && std::abs(static_cast<double>(*position) - *expected) > 64.))
         {
-            interrupt();
+            markInterrupted();
             return;
         }
         if (!expected)
             firstFrame = *position;
         if (*position > INT64_MAX - a.getNumSamples())
         {
-            interrupt();
+            markInterrupted();
             return;
         }
         expected = *position + a.getNumSamples();
@@ -240,13 +249,13 @@ struct ReferenceSync::Search
         if (count == query.size())
         {
             auto listening = State::listening;
-            state.compare_exchange_strong(listening, State::searching);
-            state.notify_one();
+            state.compare_exchange_strong(listening, State::searching, std::memory_order_release);
         }
     }
     State poll()
     {
-        if (state.load() == State::listening)
+        auto current = state.load(std::memory_order_acquire);
+        if (current == State::listening)
         {
             const auto count = progress.load(std::memory_order_acquire);
             const auto now = std::chrono::steady_clock::now();
@@ -256,19 +265,31 @@ struct ReferenceSync::Search
                 lastProgress = now;
             }
             else if (now - lastProgress > std::chrono::seconds(2))
-                interrupt();
+            {
+                markInterrupted();
+                wakeWorker();
+            }
+            current = state.load(std::memory_order_acquire);
         }
-        return state.load(std::memory_order_acquire);
+        if (current != State::listening)
+            wakeWorker();
+        return current;
     }
     void finish(State s)
     {
         auto searching = State::searching;
-        state.compare_exchange_strong(searching, s);
+        state.compare_exchange_strong(searching, s, std::memory_order_release);
     }
     void run()
     {
-        state.wait(State::listening);
-        if (state.load() != State::searching)
+        {
+            std::unique_lock lock(wakeMutex);
+            while (state.load(std::memory_order_acquire) == State::listening)
+                wakeCv.wait_for(lock, std::chrono::milliseconds(5), [&] {
+                    return state.load(std::memory_order_acquire) != State::listening;
+                });
+        }
+        if (state.load(std::memory_order_acquire) != State::searching)
             return;
         juce::AudioFormatManager formats;
         formats.registerBasicFormats();

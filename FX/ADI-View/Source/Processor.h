@@ -39,7 +39,9 @@ public:
     bool isBusesLayoutSupported(const BusesLayout&) const override;
     void prepareToPlay(double, int) override;
     void releaseResources() override;
+    void reset() override;
     void processBlock(juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
+    void processBlockBypassed(juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
     bool hasEditor() const override { return true; }
     juce::AudioProcessorEditor* createEditor() override;
     void getStateInformation(juce::MemoryBlock&) override;
@@ -63,6 +65,7 @@ public:
     void attachLocal(SendRing*);
     static std::uint64_t nowMs();
 private:
+    void resetAudioState() noexcept;
     void publishScopeNotes(SendRing&,AudioStamp,double,std::span<const float>,std::span<const float>,
                            const juce::MidiBuffer&,unsigned) noexcept;
     std::atomic<unsigned> scopeMidiSubscription {};
@@ -79,6 +82,7 @@ private:
     std::atomic<LinkState> link {LinkState::waiting};
     std::atomic<SendRing*> local {}, inUse {};
     std::atomic<double> rate {};
+    std::atomic<bool> resetPending {};
     void monitorOutput(juce::AudioBuffer<float>&, double, std::optional<std::int64_t>) noexcept;
     std::atomic<bool> master {}, showMeter {};
     std::atomic<float> sendPeak {}, sendRms {};

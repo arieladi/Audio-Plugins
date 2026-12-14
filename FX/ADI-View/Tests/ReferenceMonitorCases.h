@@ -11,14 +11,16 @@ namespace adi::view::tests
 {
 inline bool meterSoloAtRate(int hz)
 {
+    const int fade = std::max(1, static_cast<int>(std::lround(.005 * hz)));
+    const int frames = fade + 257;
     Processor view(false);
-    view.prepareToPlay(hz,257);
+    view.prepareToPlay(hz,frames);
     juce::MidiBuffer midi;
     juce::MemoryBlock before;
     view.getStateInformation(before);
     for (int channels : {1,2})
     {
-        juce::AudioBuffer<float> input(channels,257);
+        juce::AudioBuffer<float> input(channels,frames);
         juce::Random random(9211 + channels);
         for (int ch=0; ch<channels; ++ch)
             for (int i=0; i<input.getNumSamples(); ++i) input.setSample(ch,i,random.nextFloat()*.75f-.375f);
@@ -28,7 +30,7 @@ inline bool meterSoloAtRate(int hz)
             view.referenceMonitor.setMeterSolo(solo);
             actual.makeCopyOf(input);
             view.processBlock(actual,midi);
-            for (int i=0; i<input.getNumSamples(); ++i)
+            for (int i=fade; i<input.getNumSamples(); ++i)
             {
                 const float l=input.getSample(0,i), r=input.getSample(channels-1,i);
                 const float fold=solo==MeterSolo::left ? l : solo==MeterSolo::right ? r :
@@ -41,7 +43,7 @@ inline bool meterSoloAtRate(int hz)
         actual.makeCopyOf(input);
         view.processBlock(actual,midi);
         for (int ch=0; ch<channels; ++ch)
-            if(std::memcmp(actual.getReadPointer(ch),input.getReadPointer(ch),257*sizeof(float))!=0) return false;
+            if(std::memcmp(actual.getReadPointer(ch),input.getReadPointer(ch),static_cast<size_t>(frames)*sizeof(float))!=0) return false;
         view.setNonRealtime(false);
     }
     view.referenceMonitor.setMeterSolo(MeterSolo::left);
@@ -55,6 +57,9 @@ inline bool meterSoloAtRate(int hz)
 }
 inline bool meterFilterWarmAtRate(int hz)
 {
+    const int fade = std::max(1, static_cast<int>(std::lround(.005 * hz)));
+    const int fadeBlocks = (fade + 256) / 257 + 1;
+    const int engageBlock = fadeBlocks + 16;
     ReferenceMonitor armed, continuous;
     armed.prepare(hz);
     continuous.prepare(hz);
@@ -64,12 +69,12 @@ inline bool meterFilterWarmAtRate(int hz)
         armed.setMeterSolo(MeterSolo::stereo);
         armed.requestMeterWeights(1u << (weight-1));
         continuous.setMeterListen(MeterSolo::stereo,weight);
-        for (int block=0; block<18; ++block) {
+        for (int block=0; block<engageBlock+fadeBlocks+2; ++block) {
             for (int ch=0; ch<2; ++ch)
                 for (int i=0;i<257;++i) source.setSample(ch,i,random.nextFloat()*.5f-.25f);
             passive.makeCopyOf(source);
             wet.makeCopyOf(source);
-            if (block==16) armed.setMeterListen(MeterSolo::stereo,weight);
+            if (block==engageBlock) armed.setMeterListen(MeterSolo::stereo,weight);
             auto chosen=armed.selection();
             armed.primeMeter(passive,false,chosen);
             armed.process(passive,false,chosen);
@@ -77,12 +82,11 @@ inline bool meterFilterWarmAtRate(int hz)
             continuous.primeMeter(wet,false,chosen);
             continuous.process(wet,false,chosen);
             for (int ch=0;ch<2;++ch) {
-                const auto& expected=block<16 ? source : wet;
-                if (block<16) {
-                    if (std::memcmp(passive.getReadPointer(ch),expected.getReadPointer(ch),257*sizeof(float))) return false;
-                } else {
+                if (block>=fadeBlocks && block<engageBlock) {
+                    if (std::memcmp(passive.getReadPointer(ch),source.getReadPointer(ch),257*sizeof(float))) return false;
+                } else if (block>=engageBlock+fadeBlocks) {
                     for (int i=0; i<257; ++i)
-                        if (std::abs(passive.getSample(ch,i)-expected.getSample(ch,i))>3.e-8f) return false;
+                        if (std::abs(passive.getSample(ch,i)-wet.getSample(ch,i))>3.e-8f) return false;
                 }
             }
         }
@@ -91,6 +95,7 @@ inline bool meterFilterWarmAtRate(int hz)
 }
 inline bool meterFilterAtRate(int hz)
 {
+    const int fade = std::max(1, static_cast<int>(std::lround(.005 * hz)));
     ReferenceMonitor monitor;
     juce::AudioBuffer<float> audio(2,257);
     for (int weight=0;weight<=3;++weight) {
@@ -108,7 +113,8 @@ inline bool meterFilterAtRate(int hz)
             monitor.process(audio,false);
             for(int i=0;i<audio.getNumSamples();++i) {
                 const float value=audio.getSample(0,i);
-                if (audio.getSample(1,i)!=value || !std::isfinite(value)) return false;
+                if (!std::isfinite(value)) return false;
+                if (start+i>=fade && audio.getSample(1,i)!=value) return false;
                 if (start>stop/2) outputPower+=double(value)*value;
             }
         }
@@ -167,11 +173,12 @@ inline bool monitorFileRouting(const juce::File& file,int hz)
         { std::cerr<<"File side polarity mismatch at frame "<<n<<"\n"; return false; }
     }
     // A separate file reader can already hold audio. A meter solo must read the
-    // live track from the first frame, even if that file was active a block ago.
+    // live track from the first frame, crossfading out the prior monitor mode.
+    const int fade = std::max(1, static_cast<int>(std::lround(.005 * hz)));
     view.referenceMonitor.setMeterSolo(MeterSolo::side);
     fill();
     view.processBlock(audio,midi);
-    for (int i=0; i<audio.getNumSamples(); ++i)
+    for (int i=fade; i<audio.getNumSamples(); ++i)
         if (audio.getSample(0,i)!=.125f || audio.getSample(1,i)!=.125f) return false;
     view.referenceMonitor.setMeterSolo(MeterSolo::stereo);
     view.setNonRealtime(true);

@@ -427,6 +427,224 @@ static void configuredScopeWindows(double rate) {
     }
 }
 
+static void spectrumOptionsContract(double rate) {
+    // 1. Selectable FFT size: binHz = rate / fftSize, invalid sizes rejected.
+    {
+        AnalysisEngine engine;
+        check(engine.prepare(rate), "spectrum options prepare");
+        engine.setDemand(Spectrum);
+        SpectrumSettings bad;
+        bad.fftSize = 1000;
+        check(!engine.setSpectrum(bad), "non-power-of-two FFT size must be refused");
+        bad.fftSize = 512;
+        check(!engine.setSpectrum(bad), "too-small FFT size must be refused");
+        bad.fftSize = 4096;
+        bad.averagingSeconds = -0.5;
+        check(!engine.setSpectrum(bad), "negative averaging time must be refused");
+
+        std::int64_t pos = 0;
+        for (int fftSize : {1024, 4096, 16384}) {
+            SpectrumSettings s;
+            s.fftSize = fftSize;
+            check(engine.setSpectrum(s), "valid FFT size accepted");
+            const std::size_t n = static_cast<std::size_t>(fftSize);
+            std::vector<float> tone(n);
+            for (std::size_t i = 0; i < n; ++i)
+                tone[i] = static_cast<float>(0.5 * std::sin(2. * std::numbers::pi * 1000. * static_cast<double>(i) / rate));
+            engine.process(tone, tone, pos, static_cast<std::uint64_t>(fftSize));
+            pos += static_cast<std::int64_t>(n);
+            engine.publish();
+            auto snap = engine.snapshot();
+            check(snap && !snap->spectrumDb.empty() && std::abs(snap->binHz - rate / static_cast<double>(fftSize)) < 1.e-9,
+                  "selectable FFT size bin spacing matches rate / fftSize");
+            auto peak = std::max_element(snap->spectrumDb.begin(), snap->spectrumDb.end());
+            const double hz = static_cast<double>(peak - snap->spectrumDb.begin()) * snap->binHz;
+            check(std::abs(hz - 1000.) <= 0.51 * snap->binHz, "selectable FFT size peak frequency");
+        }
+    }
+
+    // 2. Spectrum averaging time: physical exponential power decay (-4.343 dB per tau) and noise variance reduction.
+    {
+        AnalysisEngine engine;
+        check(engine.prepare(rate), "spectrum averaging prepare");
+        engine.setDemand(Spectrum);
+        SpectrumSettings avg;
+        avg.fftSize = 2048;
+        avg.averagingSeconds = 0.5;
+        check(engine.setSpectrum(avg), "valid averaging time accepted");
+
+        const int targetBin = static_cast<int>(std::llround(1000. * 2048. / rate));
+        const double exactFreq = static_cast<double>(targetBin) * rate / 2048.;
+        const std::size_t toneLen = static_cast<std::size_t>(std::llround(rate * 0.25));
+        std::vector<float> tone(toneLen);
+        for (std::size_t i = 0; i < toneLen; ++i)
+            tone[i] = static_cast<float>(std::sin(2. * std::numbers::pi * exactFreq * static_cast<double>(i) / rate));
+        engine.process(tone, tone, 0, 1);
+        engine.publish();
+        const float initialDb = engine.snapshot()->spectrumDb[static_cast<std::size_t>(targetBin)];
+        check(std::abs(initialDb) < 0.2f, "averaging initializes cleanly to tone level");
+
+        // Feed 0.5 s of silence (= 1 tau) -> power decays by 1/e (~ -4.343 dB).
+        const std::size_t halfSec = static_cast<std::size_t>(std::llround(rate * 0.5));
+        std::vector<float> silence(halfSec, 0.f);
+        engine.process(silence, silence, static_cast<std::int64_t>(toneLen), 1);
+        engine.publish();
+        const float afterTauDb = engine.snapshot()->spectrumDb[static_cast<std::size_t>(targetBin)];
+        const float expectedDecayDb = static_cast<float>(-10.0 / std::log(10.0)); // -4.3429 dB
+        check(std::abs((afterTauDb - initialDb) - expectedDecayDb) < 0.45f,
+              "averaging power decays by ~4.34 dB per time constant");
+
+        // Discontinuity / seek resets averaging history.
+        engine.process(silence, silence, 0, 2);
+        engine.publish();
+        const float afterSeekDb = engine.snapshot()->spectrumDb[static_cast<std::size_t>(targetBin)];
+        check(afterSeekDb < -100.f, "seek resets spectrum averaging history");
+    }
+
+    // 3. Left / Right and Mid / Side split on the spectrum.
+    {
+        AnalysisEngine lr, ms;
+        check(lr.prepare(rate) && ms.prepare(rate), "split spectrum prepare");
+        lr.setDemand(Spectrum);
+        ms.setDemand(Spectrum);
+        SpectrumSettings lrSet;
+        lrSet.fftSize = 2048;
+        lrSet.channels = SpectrumChannelMode::LeftRight;
+        SpectrumSettings msSet;
+        msSet.fftSize = 2048;
+        msSet.channels = SpectrumChannelMode::MidSide;
+        check(lr.setSpectrum(lrSet) && ms.setSpectrum(msSet), "set split channel modes");
+
+        const int binA = static_cast<int>(std::llround(1000. * 2048. / rate));
+        const int binB = static_cast<int>(std::llround(3000. * 2048. / rate));
+        const double fA = static_cast<double>(binA) * rate / 2048.;
+        const double fB = static_cast<double>(binB) * rate / 2048.;
+        std::vector<float> l(2048), r(2048), mIn(2048), sIn(2048);
+        for (std::size_t i = 0; i < 2048; ++i) {
+            const float toneA = static_cast<float>(0.5 * std::sin(2. * std::numbers::pi * fA * static_cast<double>(i) / rate));
+            const float toneB = static_cast<float>(0.5 * std::sin(2. * std::numbers::pi * fB * static_cast<double>(i) / rate));
+            l[i] = toneA;
+            r[i] = toneB;
+            mIn[i] = toneA + toneB; // Mid = toneA, Side = toneB
+            sIn[i] = toneA - toneB;
+        }
+        lr.process(l, r, 0, 1);
+        lr.publish();
+        auto lrSnap = lr.snapshot();
+        check(lrSnap->spectrumChannels == SpectrumChannelMode::LeftRight
+              && lrSnap->spectrumSecondaryDb.size() == lrSnap->spectrumDb.size(),
+              "Left/Right publishes both channel spectra");
+        check(std::abs(lrSnap->spectrumDb[static_cast<std::size_t>(binA)] + 6.0206f) < 0.1f
+              && lrSnap->spectrumDb[static_cast<std::size_t>(binB)] < -80.f,
+              "Left spectrum isolates left channel");
+        check(std::abs(lrSnap->spectrumSecondaryDb[static_cast<std::size_t>(binB)] + 6.0206f) < 0.1f
+              && lrSnap->spectrumSecondaryDb[static_cast<std::size_t>(binA)] < -80.f,
+              "Right spectrum isolates right channel");
+
+        ms.process(mIn, sIn, 0, 1);
+        ms.publish();
+        auto msSnap = ms.snapshot();
+        check(msSnap->spectrumChannels == SpectrumChannelMode::MidSide
+              && msSnap->spectrumSecondaryDb.size() == msSnap->spectrumDb.size(),
+              "Mid/Side publishes both channel spectra");
+        check(std::abs(msSnap->spectrumDb[static_cast<std::size_t>(binA)] + 6.0206f) < 0.1f
+              && msSnap->spectrumDb[static_cast<std::size_t>(binB)] < -80.f,
+              "Mid spectrum isolates in-phase signal");
+        check(std::abs(msSnap->spectrumSecondaryDb[static_cast<std::size_t>(binB)] + 6.0206f) < 0.1f
+              && msSnap->spectrumSecondaryDb[static_cast<std::size_t>(binA)] < -80.f,
+              "Side spectrum isolates anti-phase signal");
+    }
+}
+
+void spectrogramOptionsContract(double rate) {
+    // 1. Validation rejects out-of-range frequency bounds or speeds.
+    {
+        AnalysisEngine e;
+        check(e.prepare(rate), "prepare spectrogram validation engine");
+        check(!e.setSpectrogram({2., 20000., 30.}), "reject spectrogram lowHz < 5");
+        check(!e.setSpectrogram({1000., 1100., 30.}), "reject spectrogram narrow frequency span");
+        check(!e.setSpectrogram({20., 60000., 30.}), "reject spectrogram highHz > 48000");
+        check(!e.setSpectrogram({20., 20000., 2.}), "reject spectrogram speed < 5");
+        check(!e.setSpectrogram({20., 20000., 200.}), "reject spectrogram speed > 120");
+        check(!e.setSpectrogram({std::numeric_limits<double>::quiet_NaN(), 20000., 30.}), "reject NaN lowHz");
+    }
+
+    // 2. Speed (columns per second) controls column emission rate.
+    {
+        const std::size_t oneSecond = static_cast<std::size_t>(std::llround(rate));
+        std::vector<float> audio(oneSecond, 0.f);
+        for (std::size_t i = 0; i < oneSecond; ++i)
+            audio[i] = static_cast<float>(0.25 * std::sin(2. * std::numbers::pi * 1000. * static_cast<double>(i) / rate));
+
+        auto measureColumns = [&](double cps) -> std::size_t {
+            AnalysisEngine e;
+            check(e.prepare(rate), "prepare speed spectrogram");
+            e.setDemand(Spectrogram);
+            check(e.setSpectrogram({20., 20000., cps}), "set spectrogram speed");
+            e.process(audio, audio, 0, 1);
+            e.publish();
+            return e.snapshot()->spectrogram.size();
+        };
+        const auto slow = measureColumns(10.);
+        const auto normal = measureColumns(30.);
+        const auto fast = measureColumns(120.);
+        // First FFT fill takes ~4096/48000 = 0.085 s, so remaining ~0.915 s produces ~9, ~27, ~110 columns.
+        check(slow >= 8 && slow <= 11, "10 col/s spectrogram column count");
+        check(normal >= 25 && normal <= 31, "30 col/s spectrogram column count");
+        check(fast >= 100 && fast <= 121, "120 col/s spectrogram column count");
+        check(slow < normal && normal < fast, "spectrogram speed strictly scales column rate");
+    }
+
+    // 3. Lowest & highest frequency and calibrated dB precision below -96 dB.
+    {
+        AnalysisEngine e;
+        check(e.prepare(rate), "prepare custom range spectrogram");
+        e.setDemand(Spectrogram);
+        check(e.setSpectrogram({200., 2000., 30.}), "set spectrogram 200-2000 Hz");
+        const std::size_t samples = static_cast<std::size_t>(std::llround(rate * 0.3));
+        // Geometric midpoint of [200, 2000] is sqrt(400000) = 632.4555 Hz.
+        const double midHz = std::sqrt(200. * 2000.);
+        // Test quiet tone at -108 dBFS (below legacy -96 dB 8-bit floor) to confirm float dB storage.
+        const double amp = std::pow(10., -108. / 20.);
+        std::vector<float> audio(samples);
+        for (std::size_t i = 0; i < samples; ++i)
+            audio[i] = static_cast<float>(amp * std::sin(2. * std::numbers::pi * midHz * static_cast<double>(i) / rate));
+        e.process(audio, audio, 0, 1);
+        e.publish();
+        const auto snap = e.snapshot();
+        check(!snap->spectrogram.empty(), "custom range spectrogram published columns");
+        const auto& col = *snap->spectrogram.back();
+        check(col.hasDb && std::abs(col.lowHz - 200.f) < 0.5f && std::abs(col.highHz - 2000.f) < 0.5f,
+              "spectrogram column stores calibrated dB and custom frequency bounds");
+        const auto peakIt = std::max_element(col.db.begin(), col.db.end());
+        const auto peakBand = static_cast<std::size_t>(peakIt - col.db.begin());
+        check(peakBand >= 122 && peakBand <= 134, "geometric midpoint tone lands in center band of custom range");
+        check(std::abs(*peakIt - (-108.f)) < 2.f, "spectrogram column retains calibrated dB below -96 dB floor");
+    }
+
+    // 4. Extended upper frequency above 24 kHz at 96 kHz.
+    if (rate >= 96000.) {
+        AnalysisEngine e;
+        check(e.prepare(rate), "prepare extended spectrogram");
+        e.setDemand(Spectrogram);
+        check(e.setSpectrogram({1000., 36000., 30.}), "set spectrogram up to 36 kHz");
+        const std::size_t samples = static_cast<std::size_t>(std::llround(rate * 0.3));
+        std::vector<float> audio(samples);
+        for (std::size_t i = 0; i < samples; ++i)
+            audio[i] = static_cast<float>(0.5 * std::sin(2. * std::numbers::pi * 30000. * static_cast<double>(i) / rate));
+        e.process(audio, audio, 0, 1);
+        e.publish();
+        const auto snap = e.snapshot();
+        check(!snap->spectrogram.empty(), "extended spectrogram published columns");
+        const auto& col = *snap->spectrogram.back();
+        const auto peakIt = std::max_element(col.db.begin(), col.db.end());
+        const auto peakBand = static_cast<std::size_t>(peakIt - col.db.begin());
+        const auto expectedBand = static_cast<std::size_t>(std::llround(256. * std::log(30000. / 1000.) / std::log(36000. / 1000.)));
+        check(peakBand + 4 >= expectedBand && peakBand <= expectedBand + 4 && *peakIt > -12.f,
+              "extended spectrogram resolves 30 kHz tone above 24 kHz");
+    }
+}
+
 int main() {
     try {
         for (const double rate:{44100.,48000.,88200.,96000.,176400.,192000.,352800.,384000.,705600.,768000.}) {
@@ -440,6 +658,10 @@ int main() {
             barsContract(rate);
             spectralHistory(rate);
             coloursAndLoudnessTime(rate);
+            if (rate == 48000. || rate == 96000.) {
+                spectrumOptionsContract(rate);
+                spectrogramOptionsContract(rate);
+            }
         }
         sanitisedScopeInputs();
         spectrumPrefixes();

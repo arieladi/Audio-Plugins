@@ -46,6 +46,7 @@ public:
     void clearSelection() noexcept;
     void readSelection(MonitorOptions&) const noexcept;
     void prepare(double newRate) noexcept;
+    void resetAudio() noexcept;
     void process(juce::AudioBuffer<float>& audio, bool offline, Selection) noexcept;
     void process(juce::AudioBuffer<float>& audio, bool offline) noexcept { process(audio, offline, selection()); }
 private:
@@ -63,10 +64,21 @@ private:
         double apply(double input, int channel, bool highpass) noexcept;
     };
     void processReference(juce::AudioBuffer<float>&, std::uint64_t) noexcept;
-    void resetAudio() noexcept;
+    void resetReferenceAudio() noexcept;
     void update(std::uint64_t) noexcept;
     void updateFilters() noexcept;
     void tuneEdge(int index, double dest) noexcept;
+    struct MeterState
+    {
+        MeterSolo solo = MeterSolo::stereo;
+        int filter = -1;
+        bool active() const noexcept { return filter >= 0 || solo != MeterSolo::stereo; }
+        bool operator==(const MeterState&) const = default;
+    };
+    unsigned touchedMeterWeights(Selection) const noexcept;
+    static std::pair<double,double> foldMeter(double l, double r, bool stereoBus, MeterSolo solo) noexcept;
+    std::pair<double,double> stepMeterFilter(int filterIdx, double inL, double inR, bool stereoBus) noexcept;
+    std::pair<double,double> stepReferenceSample(double inL, double inR, bool stereoBus) noexcept;
 
     static constexpr unsigned listenShift = 33;
     static constexpr std::uint64_t referenceMask = (std::uint64_t{1} << listenShift) - 1;
@@ -86,7 +98,9 @@ private:
     unsigned warmWeights{};
     int previousAudition = -1;
     std::array<int,4> drainSamples{};
-    void filterMeter(juce::AudioBuffer<float>&,int,MeterSolo) noexcept;
+    MeterState meterCurrent{}, meterPrevious{};
+    int meterFadeLeft{}, meterFadeTotal{};
+    bool meterFromReference{};
     std::uint64_t used{};
     double rate{};
     Ramp same, cross, wet;

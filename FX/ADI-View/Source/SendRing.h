@@ -61,7 +61,7 @@ class SendRing
         Writer writer;
         Reader reader;
     };
-    static constexpr std::uint32_t formatVersion = 2;
+    static constexpr std::uint32_t formatVersion = 3;
     static_assert(std::atomic<std::uint64_t>::is_always_lock_free);
     static_assert(sizeof(Writer) == 64 && sizeof(Reader) == 64 && sizeof(Header) == 192);
     static_assert(std::is_trivially_copyable_v<Packet>);
@@ -75,9 +75,9 @@ class SendRing
 
     static std::uint32_t packetsFor(std::uint32_t frames) noexcept
     {
-        // Half a second at 8 frames per callback and longer blocks.
-        // At shorter blocks a stalled reader can exhaust packet headers first.
-        return (frames + 7u) / 8u + 1u;
+        // One header per frame ensures even 1-sample callbacks fill the full
+        // half-second audio buffer before exhausting packet headers.
+        return frames;
     }
 
 public:

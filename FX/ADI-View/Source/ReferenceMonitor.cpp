@@ -78,24 +78,38 @@ double ReferenceMonitor::Section::apply(double input,int channel,bool highpass) 
     ic2[channel]=2.*v2-ic2[channel];
     return highpass ? input-damping*v1-v2 : v2;
 }
-void ReferenceMonitor::resetAudio() noexcept
+void ReferenceMonitor::resetReferenceAudio() noexcept
 {
-    listen.reset();
     same={1,1,0,0};
     cross={};
     wet={};
+    section={};
+    edge[0]=edge[1]=0.;
+    goal[0]=goal[1]=0.;
+    ratio[0]=ratio[1]=0.;
+    steps[0]=steps[1]=0;
     used=0;
     bandBusy=false;
     countdown=0;
 }
-void ReferenceMonitor::prepare(double newRate) noexcept
+void ReferenceMonitor::resetAudio() noexcept
 {
-    releaseListen();
-    setMeterSolo(MeterSolo::stereo);
-    rate=newRate;
+    listen.reset();
+    resetReferenceAudio();
+    meterCurrent={};
+    meterPrevious={};
+    meterFadeLeft=0;
+    meterFadeTotal=0;
+    meterFromReference=false;
     warmWeights=0;
     previousAudition=-1;
     drainSamples={};
+    if (weights) weights->history={};
+}
+void ReferenceMonitor::prepare(double newRate) noexcept
+{
+    clearSelection();
+    rate=newRate;
     if (weights) for (std::size_t i=0; i<weights->filter.size(); ++i) {
         const bool prepared=weights->filter[i].prepare(rate,static_cast<MeterFilter::Weighting>(i),MeterFilter::Purpose::Audition);
         if (prepared && i>0) weights->warmup[i-1].prepare(weights->filter[i],i==1 ? 4 : 2);
@@ -126,12 +140,13 @@ void ReferenceMonitor::updateFilters() noexcept
 }
 void ReferenceMonitor::update(std::uint64_t value) noexcept
 {
-    const int ramp=std::max(1,static_cast<int>(std::lround(.015*rate)));
+    const int modeRamp=std::max(1,static_cast<int>(std::lround(.015*rate)));
+    const int bandRamp=std::max(1,static_cast<int>(std::lround(.005*rate)));
     const auto mode=static_cast<MonitorOptions::Mode>(value&3u);
-    same.to(mode==MonitorOptions::Mode::stereo?1.:.5,ramp);
-    cross.to(mode==MonitorOptions::Mode::stereo?0.:mode==MonitorOptions::Mode::mono?.5:-.5,ramp);
+    same.to(mode==MonitorOptions::Mode::stereo?1.:.5,modeRamp);
+    cross.to(mode==MonitorOptions::Mode::stereo?0.:mode==MonitorOptions::Mode::mono?.5:-.5,modeRamp);
     const bool band=(value&4u)!=0;
-    wet.to(band?1.:0.,ramp);
+    wet.to(band?1.:0.,bandRamp);
     if (band)
     {
         const double ceiling=rate*.495;
@@ -157,54 +172,200 @@ void ReferenceMonitor::update(std::uint64_t value) noexcept
     }
     used=value;
 }
+unsigned ReferenceMonitor::touchedMeterWeights(Selection selected) const noexcept
+{
+    unsigned mask=0;
+    if (meterCurrent.filter>0) mask |= 1u << (meterCurrent.filter-1);
+    if (meterFadeLeft>0 && meterPrevious.filter>0) mask |= 1u << (meterPrevious.filter-1);
+    const int audible=selected.filterListen();
+    if (audible>0) mask |= 1u << (audible-1);
+    return mask;
+}
+std::pair<double,double> ReferenceMonitor::foldMeter(double l,double r,bool stereoBus,MeterSolo solo) noexcept
+{
+    if (!stereoBus)
+    {
+        const double v = solo == MeterSolo::side ? 0. : l;
+        return {v, v};
+    }
+    switch (solo)
+    {
+        case MeterSolo::left: return {l, l};
+        case MeterSolo::right: return {r, r};
+        case MeterSolo::mid: { const double m = .5 * (l + r); return {m, m}; }
+        case MeterSolo::side: { const double s = .5 * (l - r); return {s, s}; }
+        default: return {l, r};
+    }
+}
+std::pair<double,double> ReferenceMonitor::stepMeterFilter(int filterIdx,double inL,double inR,bool stereoBus) noexcept
+{
+    if (!weights || filterIdx<0 || filterIdx>=static_cast<int>(weights->filter.size())) return {inL,inR};
+    const auto index=static_cast<std::size_t>(filterIdx);
+    if (filterIdx>0 && (warmWeights & (1u << (filterIdx-1)))==0u)
+    {
+        weights->history[index]={};
+        drainSamples[index]=0;
+        warmWeights |= 1u << (filterIdx-1);
+    }
+    const auto& filter=weights->filter[index];
+    const bool draining=drainSamples[index]>0;
+    if (draining) --drainSamples[index];
+    const auto apply=[&](double sample,std::size_t stream) {
+        const double safe=std::isfinite(sample) ? sample : 0.;
+        auto& state=weights->history[index][stream];
+        return .45 * (draining ? filter.processTransition(safe,state) : filter.process(safe,state));
+    };
+    const double l=apply(inL,0);
+    const double r=stereoBus ? apply(inR,1) : l;
+    return {l,r};
+}
+std::pair<double,double> ReferenceMonitor::stepReferenceSample(double inL,double inR,bool stereoBus) noexcept
+{
+    const double direct=same.next(), other=cross.next();
+    double first=direct*inL+other*inR, second=direct*inR+other*inL;
+    if (bandBusy)
+    {
+        const double mix=wet.next();
+        if (mix==0. && !wet.left) bandBusy=false;
+        else
+        {
+            if (steps[0] || steps[1])
+            {
+                if (countdown==0)
+                {
+                    for(int side=0;side<2;++side)
+                        if(steps[side]) edge[side]=--steps[side]==0 ? goal[side] : edge[side]*ratio[side];
+                    updateFilters();
+                    countdown=32;
+                }
+                --countdown;
+            }
+            double filtered[]={std::isfinite(first)?first:0.,std::isfinite(second)?second:0.};
+            const int channels=stereoBus?2:1;
+            for(int stage=0;stage<6;++stage)
+                for(int ch=0;ch<channels;++ch)
+                    filtered[ch]=section[static_cast<size_t>(stage)].apply(filtered[ch],ch,stage<3);
+            first+=mix*(filtered[0]-first);
+            if (stereoBus) second+=mix*(filtered[1]-second);
+        }
+    }
+    return {first, stereoBus ? second : first};
+}
 void ReferenceMonitor::process(juce::AudioBuffer<float>& audio,bool offline,Selection chosen) noexcept
 {
     const auto value=chosen.bits;
-    const bool referenceBusy = used != 0 || same.left || cross.left || wet.left;
-    if (value == 0 && !referenceBusy && !listen.active()) return;
+    const MeterState desiredMeter{chosen.meterSolo(),chosen.filterListen()};
+    const bool referenceBusy = used != 0 || same.left || cross.left || wet.left || bandBusy;
+    const bool meterBusy = meterCurrent.active() || meterFadeLeft > 0;
+    if (value == 0 && !referenceBusy && !meterBusy && !listen.active()) return;
     if (offline || rate<1000 || !std::isfinite(rate))
     {
         resetAudio();
         return;
     }
-    if (audio.getNumChannels()==0) return;
+    if (audio.getNumChannels()==0 || audio.getNumSamples()==0) return;
     const auto reference = value & referenceMask;
-    const auto solo = chosen.meterSolo();
-    if (chosen.filterListen() >= 0)
+    const auto audition = static_cast<std::uint32_t>((value & spectrumMask) >> listenShift);
+    const bool sweepActive = audition != 0 || listen.active();
+    juce::ScopedNoDenormals noDenormals;
+
+    if (!desiredMeter.active() && !meterBusy)
     {
-        if (referenceBusy) resetAudio();
-        filterMeter(audio, chosen.filterListen(), solo);
+        if (reference != 0 || referenceBusy) processReference(audio, reference);
     }
-    else if (solo != MeterSolo::stereo)
+    else
     {
-        // Always listen to this track. Mid and Side both go to both speakers.
-        if (referenceBusy) resetAudio();
-        if (audio.getNumChannels() == 1)
+        const int frames=audio.getNumSamples();
+        const bool stereoBus=audio.getNumChannels()>1;
+        auto* left=audio.getWritePointer(0);
+        auto* right=stereoBus ? audio.getWritePointer(1) : nullptr;
+        const int fadeSamples=std::max(1,static_cast<int>(std::lround(.005*rate)));
+        const unsigned touchedAtStart=touchedMeterWeights(chosen);
+        const unsigned keepWarm=visibleWeights.load(std::memory_order_relaxed);
+        for (int i=0;i<frames;++i)
         {
-            if (solo == MeterSolo::side) audio.clear();
-        }
-        else
-        {
-            auto* left = audio.getWritePointer(0);
-            auto* right = audio.getWritePointer(1);
-            const int frames = audio.getNumSamples();
-            if (solo == MeterSolo::left) juce::FloatVectorOperations::copy(right, left, frames);
-            else if (solo == MeterSolo::right) juce::FloatVectorOperations::copy(left, right, frames);
+            if (meterFadeLeft==0 && desiredMeter!=meterCurrent)
+            {
+                const bool refActive=used!=0 || same.left || cross.left || wet.left || bandBusy;
+                const bool wasReference=!meterCurrent.active() && (refActive || reference!=0);
+                meterPrevious=meterCurrent;
+                meterCurrent=desiredMeter;
+                meterFadeTotal=fadeSamples;
+                meterFadeLeft=fadeSamples;
+                meterFromReference=wasReference;
+                if (!meterCurrent.active() && used!=reference) update(reference);
+            }
+            const double inL=left[i];
+            const double inR=stereoBus ? right[i] : inL;
+            unsigned stepped=0;
+            const auto runFilter=[&](int idx) {
+                if (idx>0) stepped |= 1u << (idx-1);
+                return stepMeterFilter(idx,inL,inR,stereoBus);
+            };
+            const auto runReference=[&](bool allowUpdate) -> std::pair<double,double> {
+                const bool refActive=used!=0 || same.left || cross.left || wet.left || bandBusy;
+                if (allowUpdate && used!=reference) update(reference);
+                if (!refActive && (!allowUpdate || reference==0)) return {inL,inR};
+                return stepReferenceSample(inL,inR,stereoBus);
+            };
+            std::pair<double,double> out{inL,inR};
+            if (meterFadeLeft>0)
+            {
+                const double alpha=static_cast<double>(meterFadeTotal-meterFadeLeft+1)/static_cast<double>(meterFadeTotal);
+                std::pair<double,double> prevOut, currOut;
+                if (meterPrevious.filter>=0 && meterPrevious.filter==meterCurrent.filter)
+                {
+                    const auto filtered=runFilter(meterCurrent.filter);
+                    prevOut=foldMeter(filtered.first,filtered.second,stereoBus,meterPrevious.solo);
+                    currOut=foldMeter(filtered.first,filtered.second,stereoBus,meterCurrent.solo);
+                }
+                else
+                {
+                    if (meterPrevious.active())
+                    {
+                        const auto src=meterPrevious.filter>=0 ? runFilter(meterPrevious.filter) : std::pair<double,double>{inL,inR};
+                        prevOut=foldMeter(src.first,src.second,stereoBus,meterPrevious.solo);
+                    }
+                    else prevOut=meterFromReference ? runReference(false) : std::pair<double,double>{inL,inR};
+
+                    if (meterCurrent.active())
+                    {
+                        const auto src=meterCurrent.filter>=0 ? runFilter(meterCurrent.filter) : std::pair<double,double>{inL,inR};
+                        currOut=foldMeter(src.first,src.second,stereoBus,meterCurrent.solo);
+                    }
+                    else currOut=runReference(true);
+                }
+                out={prevOut.first+alpha*(currOut.first-prevOut.first),
+                     prevOut.second+alpha*(currOut.second-prevOut.second)};
+                if (--meterFadeLeft==0)
+                {
+                    if (meterCurrent.active() && meterFromReference) resetReferenceAudio();
+                    meterFromReference=false;
+                }
+            }
+            else if (meterCurrent.active())
+            {
+                const auto src=meterCurrent.filter>=0 ? runFilter(meterCurrent.filter) : std::pair<double,double>{inL,inR};
+                out=foldMeter(src.first,src.second,stereoBus,meterCurrent.solo);
+            }
             else
             {
-                if (solo == MeterSolo::mid)
-                    for (int i = 0; i < frames; ++i) left[i] = static_cast<float>(.5 * (double(left[i]) + right[i]));
-                else
-                    for (int i = 0; i < frames; ++i) left[i] = static_cast<float>(.5 * (double(left[i]) - right[i]));
-                juce::FloatVectorOperations::copy(right, left, frames);
+                out=runReference(true);
+            }
+            left[i]=static_cast<float>(out.first);
+            if (right) right[i]=static_cast<float>(out.second);
+            const unsigned unstepped=touchedAtStart & ~stepped;
+            if (unstepped)
+            {
+                for (int f=1;f<=3;++f)
+                {
+                    const unsigned bit=1u<<(f-1);
+                    if ((unstepped & bit) && ((keepWarm & bit) || desiredMeter.filter==f))
+                        (void)stepMeterFilter(f,inL,inR,stereoBus);
+                }
             }
         }
     }
-    const auto audition = static_cast<std::uint32_t>((value & spectrumMask) >> listenShift);
-    const bool sweepActive = audition != 0 || listen.active();
-    if (chosen.localListen() && !sweepActive) return;
-    juce::ScopedNoDenormals noDenormals;
-    if (!chosen.localListen() && (reference != 0 || referenceBusy)) processReference(audio, reference);
     if (sweepActive)
         listen.process(audio.getWritePointer(0), audio.getNumChannels() > 1 ? audio.getWritePointer(1) : nullptr,
                        audio.getNumSamples(), rate, audition);
@@ -214,32 +375,23 @@ void ReferenceMonitor::primeMeter(const juce::AudioBuffer<float>& audio,bool off
     // Only visible, non-flat local meters retain listening history. This lets
     // a listening switch open onto the current signal, including its filter tails.
     unsigned requested = visibleWeights.load(std::memory_order_relaxed);
+    const unsigned touched = touchedMeterWeights(selected);
     const int audible=selected.filterListen();
-    if (!requested && audible<0 && !warmWeights && previousAudition<0) return;
-    if (audible>0) requested |= 1u << (audible-1);
+    if (!requested && !touched && audible<0 && !warmWeights && previousAudition<0) return;
+    requested |= touched;
     if (offline || !(rate>2000.)) { warmWeights=0; previousAudition=-1; return; }
     const unsigned newlyVisible = requested & ~warmWeights;
-    const unsigned retired = warmWeights & ~requested;
-    int carried = -1;
-    const auto carry=[&](int from,int to) {
-        weights->history[static_cast<std::size_t>(to)]=weights->history[static_cast<std::size_t>(from)];
-        drainSamples[static_cast<std::size_t>(to)]=2;
-        carried=to;
-    };
-    if (audible>=0 && previousAudition>=0 && audible!=previousAudition)
-        carry(previousAudition,audible);
-    else if (std::has_single_bit(newlyVisible) && std::has_single_bit(retired))
-        carry(static_cast<int>(std::countr_zero(retired))+1,static_cast<int>(std::countr_zero(newlyVisible))+1);
-    else if (audible==0 && previousAudition<0) {weights->history[0]={}; drainSamples[0]=0;}
+    if (audible==0 && previousAudition<0 && weights) {weights->history[0]={}; drainSamples[0]=0;}
     previousAudition=audible;
     warmWeights=requested;
-    const unsigned priming = audible>0 ? requested & ~(1u << (audible-1)) : requested;
+    const unsigned priming = requested & ~touched;
     if (!priming && !newlyVisible) return;
+    if (!weights) return;
     juce::ScopedNoDenormals noDenormals;
     for (unsigned i=0; i<3; ++i) {
         const unsigned bit=1u<<i;
         auto& states=weights->history[i+1];
-        if ((newlyVisible & bit) && carried!=static_cast<int>(i+1)) {states={}; drainSamples[i+1]=0;}
+        if (newlyVisible & bit) {states={}; drainSamples[i+1]=0;}
         if (!(priming & bit)) continue;
         const auto& filter=weights->filter[i+1];
         for (int ch=0; ch<std::min(2,audio.getNumChannels()); ++ch) {
@@ -252,43 +404,6 @@ void ReferenceMonitor::primeMeter(const juce::AudioBuffer<float>& audio,bool off
         }
         drainSamples[i+1]=std::max(0,drainSamples[i+1]-audio.getNumSamples());
     }
-}
-void ReferenceMonitor::filterMeter(juce::AudioBuffer<float>& audio,int weighting,MeterSolo channel) noexcept
-{
-    const auto index=static_cast<std::size_t>(weighting);
-    if (weighting>0 && (warmWeights & (1u << (weighting-1)))==0u) {
-        weights->history[index]={};
-        warmWeights |= 1u << (weighting-1);
-    }
-    juce::ScopedNoDenormals noDenormals;
-    const auto& filter=weights->filter[static_cast<std::size_t>(weighting)];
-    auto* left=audio.getWritePointer(0);
-    auto* right=audio.getNumChannels()>1 ? audio.getWritePointer(1) : nullptr;
-    // Keep both histories warm so changing channels retains the correct tails.
-    const auto range = [&]<bool draining>(int start,int end) {
-      const auto apply=[&](float input,std::size_t stream) {
-          const double sample=std::isfinite(input) ? double(input) : 0.;
-          auto& state=weights->history[index][stream];
-          if constexpr (draining) return .45 * filter.processTransition(sample,state);
-          else return .45 * filter.process(sample,state);
-      };
-      for (int i=start; i<end; ++i) {
-        const double l=apply(left[i],0);
-        const double r=right ? apply(right[i],1) : l;
-        if (channel==MeterSolo::stereo) {
-            left[i]=static_cast<float>(l);
-            if (right) right[i]=static_cast<float>(r);
-        } else {
-            const double solo=channel==MeterSolo::left ? l : channel==MeterSolo::right ? r :
-                              channel==MeterSolo::mid ? .5*(l+r) : .5*(l-r);
-            left[i]=static_cast<float>(solo);
-            if (right) right[i]=static_cast<float>(solo);
-        }
-      }
-    };
-    const int drain=std::min(drainSamples[index],audio.getNumSamples());
-    if (drain) { range.operator()<true>(0,drain); drainSamples[index]-=drain; }
-    range.operator()<false>(drain,audio.getNumSamples());
 }
 void ReferenceMonitor::processReference(juce::AudioBuffer<float>& audio, std::uint64_t value) noexcept
 {
@@ -315,37 +430,9 @@ void ReferenceMonitor::processReference(juce::AudioBuffer<float>& audio, std::ui
     }
     for(int i=0;i<audio.getNumSamples();++i)
     {
-        const double direct=same.next(), other=cross.next();
-        const double l=left[i], r=right ? right[i] : l;
-        double first=direct*l+other*r, second=direct*r+other*l;
-        if (bandBusy)
-        {
-            const double mix=wet.next();
-            if (mix==0. && !wet.left) bandBusy=false;
-            else
-            {
-                if (steps[0] || steps[1])
-                {
-                    if (countdown==0)
-                    {
-                        for(int side=0;side<2;++side)
-                            if(steps[side]) edge[side]=--steps[side]==0 ? goal[side] : edge[side]*ratio[side];
-                        updateFilters();
-                        countdown=32;
-                    }
-                    --countdown;
-                }
-                double filtered[]={std::isfinite(first)?first:0.,std::isfinite(second)?second:0.};
-                const int channels=right?2:1;
-                for(int stage=0;stage<6;++stage)
-                    for(int ch=0;ch<channels;++ch)
-                        filtered[ch]=section[static_cast<size_t>(stage)].apply(filtered[ch],ch,stage<3);
-                first+=mix*(filtered[0]-first);
-                if (right)second+=mix*(filtered[1]-second);
-            }
-        }
-        left[i]=static_cast<float>(first);
-        if(right)right[i]=static_cast<float>(second);
+        const auto out=stepReferenceSample(left[i],right ? right[i] : left[i],right!=nullptr);
+        left[i]=static_cast<float>(out.first);
+        if(right)right[i]=static_cast<float>(out.second);
         if (!used && !same.left && !cross.left && !bandBusy) return;
     }
 }

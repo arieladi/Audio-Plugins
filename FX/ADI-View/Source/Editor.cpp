@@ -190,6 +190,55 @@ private:
     juce::TextButton apply{"Apply"};
 };
 
+class SpectrogramControls final : public juce::Component
+{
+public:
+    SpectrogramControls(SpectrogramDisplay initial,std::function<void(SpectrogramDisplay)> commit)
+        : settings(initial),applySettings(std::move(commit))
+    {
+        const std::array<const char*,4> titles{"Low (Hz)","High (Hz)","Floor (dB)","Ceiling (dB)"};
+        const std::array<double,4> values{settings.lowHz,settings.highHz,settings.floorDb,settings.ceilingDb};
+        const std::array<double,4> low{5,100,-140,-60},high{10000,48000,-20,12};
+        for (std::size_t i=0;i<sliders.size();++i)
+        {
+            auto& slider=sliders[i];
+            labels[i].setText(titles[i],juce::dontSendNotification);
+            slider.setName(titles[i]); slider.setSliderStyle(juce::Slider::LinearHorizontal);
+            slider.setTextBoxStyle(juce::Slider::TextBoxRight,false,64,23);
+            slider.setRange(low[i],high[i],i<2?1.:.5);
+            if (i<2) slider.setSkewFactorFromMidPoint(std::sqrt(low[i]*high[i]));
+            slider.setValue(values[i],juce::dontSendNotification);
+            addAndMakeVisible(labels[i]); addAndMakeVisible(slider);
+        }
+        apply.onClick=[this]
+        {
+            settings.lowHz=sliders[0].getValue();
+            settings.highHz=std::max(settings.lowHz*1.25,sliders[1].getValue());
+            settings.ceilingDb=sliders[3].getValue();
+            settings.floorDb=std::min(settings.ceilingDb-6.,sliders[2].getValue());
+            applySettings(settings);
+            if (auto* callout=findParentComponentOfClass<juce::CallOutBox>()) callout->dismiss();
+        };
+        addAndMakeVisible(apply); setSize(338,162);
+    }
+    void resized() override
+    {
+        auto box=getLocalBounds().reduced(8);
+        for (std::size_t i=0;i<sliders.size();++i)
+        {
+            auto line=box.removeFromTop(28);
+            labels[i].setBounds(line.removeFromLeft(88)); sliders[i].setBounds(line);
+        }
+        apply.setBounds(box.removeFromBottom(27).removeFromRight(74));
+    }
+private:
+    SpectrogramDisplay settings;
+    std::function<void(SpectrogramDisplay)> applySettings;
+    std::array<juce::Slider,4> sliders;
+    std::array<juce::Label,4> labels;
+    juce::TextButton apply{"Apply"};
+};
+
 bool hasAnalysisBand(const juce::String& type) {
     return type=="Spectrum" || type=="Waveform" || type=="Phase" || type=="Third-Octave Bars" ||
            type=="Spectrogram" || type=="Level Meter" || type=="Loudness" || type=="Classic Scope";
@@ -202,7 +251,13 @@ AnalysisBand readAnalysisBand(const juce::ValueTree& pane) {
         (low>0. && high>0. && high-low<1.)) return {};
     return {low,high};
 }
-struct Tile { Box area; juce::String id,type,scopeDisplay; bool sourceRows; SpectrumDisplay spectrum; bool held = false; int meterWeighting = 0; juce::String scopeSourceName; ScopeAcquisition acquisition; bool splitChannels=false; ScopeLine line=ScopeLine::Smooth; bool showScopePeaks=true; bool scopeFrequencyColour=false; AnalysisBand band; };
+struct Tile {
+    Box area; juce::String id,type,scopeDisplay; bool sourceRows; SpectrumDisplay spectrum; SpectrogramDisplay spectrogram; bool held = false; int meterWeighting = 0; juce::String scopeSourceName; ScopeAcquisition acquisition; bool splitChannels=false; ScopeLine line=ScopeLine::Smooth; bool showScopePeaks=true; bool scopeFrequencyColour=false; AnalysisBand band;
+    SpectrumRequest spectrumRequest() const noexcept { return {spectrum.acquisition(),band,spectrum.high>adiview::spectrumDisplayUpperHz}; }
+    bool customSpectrum() const noexcept { return type=="Spectrum" && !held && !spectrum.acquisition().isDefault(); }
+    SpectrogramRequest spectrogramRequest() const noexcept { return {spectrogram.acquisition(),band}; }
+    bool customSpectrogram() const noexcept { return type=="Spectrogram" && !held && !spectrogram.acquisition().isDefault(); }
+};
 Box referencePlot(const Tile& tile)
 {
     auto plot=tile.area.withTrimmedTop(31).reduced(6,5);
@@ -216,8 +271,9 @@ void arrange(const juce::ValueTree& node,Box area,juce::String path,std::vector<
     if (node.hasType("Pane"))
     {
         tiles.push_back({area,node["id"].toString(),node["viewer"].toString(),
-                         node.getProperty("scopeDisplay","Overlay").toString(),bool(node["sourceRows"]),SpectrumDisplay::read(node),
+                         node.getProperty("scopeDisplay","Overlay").toString(),bool(node["sourceRows"]),SpectrumDisplay::read(node),SpectrogramDisplay::read(node),
                          (node["viewer"].toString()=="Spectrum" && node.hasProperty("spectrumHold")) ||
+                         (node["viewer"].toString()=="Spectrogram" && node.hasProperty("spectrogramFreeze")) ||
                          (node["viewer"].toString()=="Layer Scope" && node.hasProperty("scopeFreeze")),
                          std::clamp(int(node.getProperty("meterWeighting",0)),0,3),node["scopeSourceName"].toString(),ScopeAcquisition::read(node),bool(node["splitScopeChannels"]),
                          static_cast<ScopeLine>(std::clamp(int(node.getProperty("scopeLine",2)),0,5)),bool(node.getProperty("scopePeakMarks",true)),bool(node.getProperty("scopeFrequencyColour",false)),readAnalysisBand(node)});
@@ -326,6 +382,17 @@ public:
             arrange(screen.getChild(0),area,{},tiles,dividers,splitLimits,nextLimit);
         }
         updateFrozenPlots();
+        std::erase_if(spectrumPeakHolds,[this](const auto& entry) {
+            return std::none_of(tiles.begin(),tiles.end(),[&](const auto& tile) {
+                return tile.type=="Spectrum" && !tile.held && tile.spectrum.peakHold && tile.id==entry.first;
+            });
+        });
+        for (const auto& tile:tiles) {
+            if (tile.type!="Spectrum" || tile.held || !tile.spectrum.peakHold) continue;
+            auto& state=spectrumPeakHolds[tile.id];
+            const auto req=tile.spectrumRequest();
+            if (state.key!=req) { state.key=req; state.hold.clear(); }
+        }
         std::erase_if(spectrograms,[this](const auto& entry) {
             return std::none_of(tiles.begin(),tiles.end(),[&](const auto& tile) {
                 return tile.type=="Spectrogram" && tile.id.toStdString()==entry.first;
@@ -355,7 +422,7 @@ public:
             g.setColour(well); g.fillRect(tile.area);
             g.setColour(panel); g.fillRect(tile.area.withHeight(28));
             auto title=tile.type;
-            if (tile.held) title+=(tile.type=="Layer Scope" ? " (frozen)" : " (held)");
+            if (tile.held) title+=(tile.type=="Spectrum" ? " (held)" : " (frozen)");
             if (tile.type=="Classic Scope" && tile.scopeSourceName.isNotEmpty()) title+="  "+tile.scopeSourceName;
             auto titleBox=tile.area.withHeight(28).reduced(9,0);
             if (tile.held && tile.type=="Layer Scope" && !editMode.getToggleState() &&
@@ -378,11 +445,10 @@ public:
             {
                 if (auto* snap=localPicture(layersFor(tile)))
                 {
-                    const auto n=findPane(screen,tile.id);
                     auto& display=spectrograms[tile.id.toStdString()];
-                    display.paint(g,plot,*snap,n.getProperty("palette","adi").toString(),bool(n["reverse"]),
-                        n.getProperty("gamma",1.),bool(n["sweep"]),bool(n.getProperty("ruler",true)),getMouseXYRelative());
+                    display.paint(g,plot,*snap,tile.spectrogram,getMouseXYRelative());
                 }
+                else if (tile.held) text(g,"Saved spectrogram unavailable",plot,13,muted);
             }
             else if (tile.type=="Layer Scope")
             {
@@ -412,8 +478,11 @@ public:
             }
             else if (tile.type=="Spectrum")
             {
+                const auto holdIt=!tile.held && tile.spectrum.peakHold ? spectrumPeakHolds.find(tile.id) : spectrumPeakHolds.end();
+                const auto* holdPtr=holdIt!=spectrumPeakHolds.end() ? &holdIt->second.hold : nullptr;
                 if (tile.held && !layersFor(tile)) text(g,"Saved spectrum unavailable",plot,13,muted);
-                else drawPlot(g,tile.type,plot,{},tile.spectrum,tile.held || tile.band.enabled() ? layersFor(tile) : nullptr);
+                else drawPlot(g,tile.type,plot,{},tile.spectrum,tile.held || tile.band.enabled() || tile.customSpectrum() ? layersFor(tile) : nullptr,
+                              true,nullptr,0,false,ScopeLine::Smooth,nullptr,true,{},false,holdPtr);
                 if (sweep && sweep->id == tile.id)
                 {
                     const double halfWidth = SpectrumListen::bandwidth(sweepWidth) * .5;
@@ -460,7 +529,7 @@ public:
     {
         Box next;
         for (const auto& tile:tiles)
-            if (((tile.type=="Spectrum" && tile.spectrum.cursor) || (tile.type=="Layer Scope" && tile.held)) &&
+            if (((tile.type=="Spectrum" && tile.spectrum.cursor) || ((tile.type=="Layer Scope" || tile.type=="Spectrogram") && tile.held)) &&
                 tile.area.contains(event.getPosition())) {next=tile.area; break;}
         if (!cursorArea.isEmpty() && cursorArea!=next) repaint(cursorArea);
         if (!next.isEmpty()) repaint(next);
@@ -873,16 +942,29 @@ private:
         {
             if (!tile.held) continue;
             const bool scope=tile.type=="Layer Scope";
+            const bool sonogram=tile.type=="Spectrogram";
             const auto node=findPane(screen,tile.id);
-            const auto encoded=node[scope ? "scopeFreeze" : "spectrumHold"].toString();
+            const auto encoded=node[scope ? "scopeFreeze" : sonogram ? "spectrogramFreeze" : "spectrumHold"].toString();
             auto& held=frozenPlots[tile.id];
-            if (held.encoded!=encoded) held={encoded,scope ? decodeScope(encoded) : decodeSpectrum(encoded),{},nullptr};
+            if (held.encoded!=encoded) held={encoded,scope ? decodeScope(encoded) : sonogram ? decodeSpectrogram(encoded) : decodeSpectrum(encoded),{},nullptr};
             held.audio=scope ? ScopeWaveAssets::at(node) : nullptr;
         }
     }
     const std::vector<LayerPicture>* layersFor(const Tile& tile) const
     {
         if (!tile.held) {
+            if (tile.customSpectrum()) {
+                static const std::vector<LayerPicture> empty;
+                if (!last) return &empty;
+                const auto found=last->spectrumCaptures.find(tile.spectrumRequest());
+                return found==last->spectrumCaptures.end() ? &empty : &found->second;
+            }
+            if (tile.customSpectrogram()) {
+                static const std::vector<LayerPicture> empty;
+                if (!last) return &empty;
+                const auto found=last->spectrogramCaptures.find(tile.spectrogramRequest());
+                return found==last->spectrogramCaptures.end() ? &empty : &found->second;
+            }
             if (tile.band.enabled()) {
                 static const std::vector<LayerPicture> empty;
                 if (!last) return &empty;
@@ -929,10 +1011,19 @@ private:
         std::unique_ptr<ClassicFace> face;
         ClassicValues saved=defaultClassicValues;
     };
+    struct SpectrumHoldState
+    {
+        SpectrumRequest key;
+        SpectrumPeakHold hold;
+    };
+    std::map<juce::String,SpectrumHoldState> spectrumPeakHolds;
+    std::vector<float> spectrumSmoothScratch;
     std::map<std::string,ScopePane> classicPanes;
     std::shared_ptr<const ClassicRequests> requests;
     std::shared_ptr<const ScopeRequests> scopeRequests,assignedScopes;
     std::shared_ptr<const BandRequests> bandRequests,assignedBands;
+    std::shared_ptr<const SpectrumRequests> spectrumRequests,assignedSpectra;
+    std::shared_ptr<const SpectrogramRequests> spectrogramRequests,assignedSpectrograms;
     unsigned paneMeterWeights{};
     static juce::Identifier settingKey(std::size_t index)
     {
@@ -943,11 +1034,15 @@ private:
         ClassicRequests wanted;
         ScopeRequests scopes;
         BandRequests bands;
+        SpectrumRequests spectra;
+        SpectrogramRequests spectrogramsReq;
         unsigned wantedMeterWeights=0;
         for (const auto& tile:tiles)
         {
             if (tile.type=="Level Meter" && tile.meterWeighting>0) wantedMeterWeights|=1u<<(tile.meterWeighting-1);
-            if (tile.band.enabled() && !tile.held && tile.type!="Classic Scope") {
+            if (tile.customSpectrum()) spectra.insert(tile.spectrumRequest());
+            else if (tile.customSpectrogram()) spectrogramsReq.insert(tile.spectrogramRequest());
+            else if (tile.band.enabled() && !tile.held && tile.type!="Classic Scope") {
                 auto& bits=bands[tile.band];
                 if (tile.type=="Level Meter") bits|=adiview::meterDemand(tile.meterWeighting);
                 else if (tile.type=="Loudness" && tile.sourceRows) bits|=adiview::Loudness;
@@ -982,6 +1077,8 @@ private:
         std::erase_if(classicPanes,[&](const auto& entry){return !wanted.contains(entry.first);});
         paneMeterWeights=wantedMeterWeights;
         if (!bandRequests || bands!=*bandRequests) bandRequests=std::make_shared<const BandRequests>(std::move(bands));
+        if (!spectrumRequests || spectra!=*spectrumRequests) spectrumRequests=std::make_shared<const SpectrumRequests>(std::move(spectra));
+        if (!spectrogramRequests || spectrogramsReq!=*spectrogramRequests) spectrogramRequests=std::make_shared<const SpectrogramRequests>(std::move(spectrogramsReq));
         if (!scopeRequests || scopes!=*scopeRequests) scopeRequests=std::make_shared<const ScopeRequests>(std::move(scopes));
         if (!requests || wanted!=*requests) requests=std::make_shared<const ClassicRequests>(std::move(wanted));
     }
@@ -990,7 +1087,7 @@ private:
         if (!isShowing() || (getPeer() && getPeer()->isMinimised()))
         {
             if (displayedWeights) { displayedWeights=0; p.referenceMonitor.requestMeterWeights(0); }
-            clearMeterSolo(); endSweep(); hideReference(); worker.reset(); peakJobs.reset(); references.clear(); referenceLayoutChanged = true; last.reset(); seenAlign=0; return;
+            clearMeterSolo(); endSweep(); hideReference(); worker.reset(); peakJobs.reset(); spectrumPeakHolds.clear(); references.clear(); referenceLayoutChanged = true; last.reset(); seenAlign=0; return;
         }
         if (peakJobs && peakJobs->takeUpdates())
             for (const auto& tile:tiles)
@@ -1001,11 +1098,13 @@ private:
         if (exportFailed->exchange(false))
             juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon,"Export viewer","Could not write this file.");
         updateReferences();
-        if (!worker) { worker=std::make_unique<Worker>(p); assignedScopes.reset(); assignedBands.reset(); }
+        if (!worker) { worker=std::make_unique<Worker>(p); assignedScopes.reset(); assignedBands.reset(); assignedSpectra.reset(); assignedSpectrograms.reset(); }
         std::uint32_t mask=bool(current["strip"])?adiview::Loudness|adiview::Levels:0;
         for (const auto& tile:tiles)
         {
             if (tile.held || tile.type=="Classic Scope") continue;
+            if (tile.customSpectrum()) { mask|=configuredSpectrumDemand; continue; }
+            if (tile.customSpectrogram()) { mask|=configuredSpectrogramDemand; continue; }
             if (tile.band.enabled()) { mask|=filteredAnalysisDemand; continue; }
             if (tile.type=="Layer Scope" && !tile.acquisition.ordinary()) mask|=configuredScopeDemand;
             else if (tile.type=="Layer Scope" && tile.scopeDisplay=="Sum") mask|=sumScopeDemand;
@@ -1031,6 +1130,14 @@ private:
         if (bandRequests!=assignedBands) {
             worker->setBands(bandRequests);
             assignedBands=bandRequests;
+        }
+        if (spectrumRequests!=assignedSpectra) {
+            worker->setSpectra(spectrumRequests);
+            assignedSpectra=spectrumRequests;
+        }
+        if (spectrogramRequests!=assignedSpectrograms) {
+            worker->setSpectrograms(spectrogramRequests);
+            assignedSpectrograms=spectrogramRequests;
         }
         worker->setClassic(requests);
         if (scopeRequests!=assignedScopes) {
@@ -1065,6 +1172,20 @@ private:
                     slot.face->present(*it->second);
             }
             last=std::move(next);
+            for (const auto& tile:tiles) {
+                if (tile.type!="Spectrum" || tile.held || !tile.spectrum.peakHold) continue;
+                if (const auto* layers=layersFor(tile)) {
+                    auto& hold=spectrumPeakHolds[tile.id].hold;
+                    for (const auto& layer:*layers) {
+                        if (!hasSpectrum(layer)) continue;
+                        const auto& data=*layer.picture;
+                        hold.update(layer.liveId,0,data.sampleRate,data.binHz,data.spectrumDb);
+                        if (data.spectrumSecondaryDb.size()==data.spectrumDb.size() &&
+                            data.spectrumChannels!=adiview::SpectrumChannelMode::Combined)
+                            hold.update(layer.liveId,1,data.sampleRate,data.binHz,data.spectrumSecondaryDb);
+                    }
+                }
+            }
             if (std::none_of(tiles.begin(),tiles.end(),[](const auto& tile){return tile.held;}))
                 repaint();
             else
@@ -1101,6 +1222,32 @@ private:
             menu.addItem(250,"Spectrum axes...");
             menu.addItem(251,"Fill",true,tile.spectrum.fill);
             menu.addItem(252,"Cursor",true,tile.spectrum.cursor);
+            juce::PopupMenu channels,fftMenu,avgMenu,smoothMenu;
+            const std::array<const char*,3> channelLabels{"Stereo","Left / Right","Mid / Side"};
+            for (int i=0;i<3;++i)
+                channels.addItem(800+i,channelLabels[static_cast<std::size_t>(i)],!tile.held,static_cast<int>(tile.spectrum.channels)==i);
+            menu.addSubMenu("Channels",channels,!tile.held);
+            for (std::size_t i=0;i<SpectrumDisplay::fftSizes.size();++i)
+            {
+                const int sz=SpectrumDisplay::fftSizes[i];
+                fftMenu.addItem(810+static_cast<int>(i),sz==0 ? juce::String("Auto") : juce::String(sz),!tile.held,tile.spectrum.fftSize==sz);
+            }
+            menu.addSubMenu("FFT size",fftMenu,!tile.held);
+            for (std::size_t i=0;i<SpectrumDisplay::averagingTimesMs.size();++i)
+            {
+                const int ms=SpectrumDisplay::averagingTimesMs[i];
+                const auto label=ms==0 ? juce::String("Off") : (ms>=1000 ? juce::String(ms/1000)+" s" : juce::String(ms)+" ms");
+                avgMenu.addItem(820+static_cast<int>(i),label,!tile.held,tile.spectrum.averagingMs==ms);
+            }
+            menu.addSubMenu("Averaging",avgMenu,!tile.held);
+            for (std::size_t i=0;i<SpectrumDisplay::smoothingFractions.size();++i)
+            {
+                const int frac=SpectrumDisplay::smoothingFractions[i];
+                smoothMenu.addItem(830+static_cast<int>(i),frac==0 ? juce::String("Off") : "1/"+juce::String(frac)+" octave",true,tile.spectrum.smoothingOctave==frac);
+            }
+            menu.addSubMenu("Smoothing",smoothMenu);
+            menu.addItem(840,"Peak hold",!tile.held,tile.spectrum.peakHold);
+            if (tile.spectrum.peakHold && !tile.held) menu.addItem(841,"Reset peak hold");
             const auto* layers = layersFor(tile);
             const bool available = layers && std::any_of(layers->begin(), layers->end(), hasSpectrum);
             menu.addSeparator();
@@ -1219,6 +1366,18 @@ private:
             const double savedGamma=n.getProperty("gamma",1.);
             for (int i=0;i<5;++i) curve.addItem(210+i,juce::String(gammaValues[i]),true,gammaValues[i]==savedGamma);
             menu.addSubMenu("Gamma",curve);
+            menu.addItem(850,"Spectrogram range...");
+            juce::PopupMenu speedMenu;
+            for (std::size_t i=0;i<SpectrogramDisplay::speeds.size();++i)
+            {
+                const int cps=SpectrogramDisplay::speeds[i];
+                speedMenu.addItem(860+static_cast<int>(i),juce::String(cps)+" col/s",!tile.held,tile.spectrogram.speed==cps);
+            }
+            menu.addSubMenu("Speed",speedMenu,!tile.held);
+            const auto* snap=localPicture(layersFor(tile));
+            const bool available=snap && !snap->spectrogram.empty() && snap->sampleRate>0.;
+            menu.addSeparator();
+            menu.addItem(870,tile.held ? "Resume live spectrogram" : "Freeze spectrogram",tile.held || available);
         }
         if (tile.type=="Reference")
         {
@@ -1431,6 +1590,59 @@ private:
                 if(n.isValid() && n["viewer"].toString()=="Reference")self->monitor(n,result==281);
                 self->repaint(); return;
             }
+            if (result==850)
+            {
+                const auto node=findPane(self->screen,id);
+                if (!node.isValid() || node["viewer"].toString()!="Spectrogram") return;
+                auto controls=std::make_unique<SpectrogramControls>(SpectrogramDisplay::read(node),[self,id](const auto& options)
+                {
+                    if (!self) return;
+                    self->change([&](auto& state)
+                    {
+                        auto target=findPane(active(state),id);
+                        if (!target.isValid() || target["viewer"].toString()!="Spectrogram") return;
+                        target.setProperty("spectrogramLowHz",options.lowHz,nullptr);
+                        target.setProperty("spectrogramHighHz",options.highHz,nullptr);
+                        target.setProperty("spectrogramFloorDb",options.floorDb,nullptr);
+                        target.setProperty("spectrogramCeilingDb",options.ceilingDb,nullptr);
+                    });
+                });
+                auto& callout=juce::CallOutBox::launchAsynchronously(std::move(controls),self->getLocalArea(nullptr,anchor),self.getComponent());
+                callout.setDismissalMouseClicksAreAlwaysConsumed(true);
+                return;
+            }
+            if (result==870)
+            {
+                const auto tileIt=std::find_if(self->tiles.begin(),self->tiles.end(),[&](const auto& candidate){return candidate.id==id;});
+                if (tileIt==self->tiles.end() || tileIt->type!="Spectrogram") return;
+                const bool resume=tileIt->held;
+                juce::String encoded;
+                if (!resume && self->last)
+                    if (const auto* snap=localPicture(self->layersFor(*tileIt))) encoded=encodeSpectrogram(*snap);
+                if (!resume && encoded.isEmpty()) return;
+                self->change([&](auto& state)
+                {
+                    auto node=findPane(active(state),id);
+                    if (!node.isValid() || node["viewer"].toString()!="Spectrogram") return;
+                    if (resume) { node.removeProperty("spectrogramFreeze",nullptr); return; }
+                    node.setProperty("spectrogramFreeze",encoded,nullptr);
+                    if (!scopeDocumentFits(state))
+                    {
+                        node.removeProperty("spectrogramFreeze",nullptr);
+                        juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::InfoIcon,"Freeze viewer",
+                            "This session is full. Resume another frozen viewer to free space.");
+                    }
+                });
+                return;
+            }
+            if (result==841)
+            {
+                if (const auto it=self->spectrumPeakHolds.find(id); it!=self->spectrumPeakHolds.end())
+                    it->second.hold.clear();
+                if (const auto tileIt=std::find_if(self->tiles.begin(),self->tiles.end(),[&](const auto& t){return t.id==id;});
+                    tileIt!=self->tiles.end()) self->repaint(tileIt->area);
+                return;
+            }
             if(result>=287 && result<=290){self->editLoop(id,result-287,anchor);return;}
             if (result>=4 && result<=6) { self->chooseReference(id,result); return; }
             self->change([&](auto& s)
@@ -1478,6 +1690,18 @@ private:
                 }
                 else if (result==251) n.setProperty("fill",!SpectrumDisplay::read(n).fill,nullptr);
                 else if (result==252) n.setProperty("cursor",!SpectrumDisplay::read(n).cursor,nullptr);
+                else if (result>=800 && result<=802 && n["viewer"].toString()=="Spectrum" && !n.hasProperty("spectrumHold"))
+                    n.setProperty("spectrumChannels",result-800,nullptr);
+                else if (result>=810 && result<810+static_cast<int>(SpectrumDisplay::fftSizes.size()) && n["viewer"].toString()=="Spectrum" && !n.hasProperty("spectrumHold"))
+                    n.setProperty("spectrumFftSize",SpectrumDisplay::fftSizes[static_cast<std::size_t>(result-810)],nullptr);
+                else if (result>=820 && result<820+static_cast<int>(SpectrumDisplay::averagingTimesMs.size()) && n["viewer"].toString()=="Spectrum" && !n.hasProperty("spectrumHold"))
+                    n.setProperty("spectrumAvgMs",SpectrumDisplay::averagingTimesMs[static_cast<std::size_t>(result-820)],nullptr);
+                else if (result>=830 && result<830+static_cast<int>(SpectrumDisplay::smoothingFractions.size()) && n["viewer"].toString()=="Spectrum")
+                    n.setProperty("spectrumSmoothing",SpectrumDisplay::smoothingFractions[static_cast<std::size_t>(result-830)],nullptr);
+                else if (result==840 && n["viewer"].toString()=="Spectrum" && !n.hasProperty("spectrumHold"))
+                    n.setProperty("spectrumPeakHold",!SpectrumDisplay::read(n).peakHold,nullptr);
+                else if (result>=860 && result<860+static_cast<int>(SpectrogramDisplay::speeds.size()) && n["viewer"].toString()=="Spectrogram" && !n.hasProperty("spectrogramFreeze"))
+                    n.setProperty("spectrogramSpeed",SpectrogramDisplay::speeds[static_cast<std::size_t>(result-860)],nullptr);
                 else if (result==200) n.setProperty("reverse",!bool(n["reverse"]),nullptr);
                 else if (result>=680 && result<=682 && n["viewer"].toString()=="Layer Scope" &&
                          int(n["scopeTrigger"])==3 && detectsAudioPitch(ScopeAcquisition::read(n).duration))
@@ -1954,7 +2178,7 @@ private:
     void setReferenceFile(const juce::String& id,int slot,const juce::File&,bool select=false);
     void drawReference(juce::Graphics&,const juce::String&,Box,Box);
     void showLayoutMenu();
-    void drawPlot(juce::Graphics&,const juce::String&,Box,const juce::String& scopeDisplay={},const SpectrumDisplay& spectrum={},const SpectrumLayers* fixed=nullptr,bool cursor=true,const ScopeWindow* scopeWindow=nullptr,int meterWeighting=0,bool splitChannels=false,ScopeLine line=ScopeLine::Smooth,const ScopeWaveAssets* frozenAudio=nullptr,bool showScopePeaks=true,const juce::String& scopePane={},bool frequencyColour=false);
+    void drawPlot(juce::Graphics&,const juce::String&,Box,const juce::String& scopeDisplay={},const SpectrumDisplay& spectrum={},const SpectrumLayers* fixed=nullptr,bool cursor=true,const ScopeWindow* scopeWindow=nullptr,int meterWeighting=0,bool splitChannels=false,ScopeLine line=ScopeLine::Smooth,const ScopeWaveAssets* frozenAudio=nullptr,bool showScopePeaks=true,const juce::String& scopePane={},bool frequencyColour=false,const SpectrumPeakHold* spectrumHold=nullptr);
     Box cursorArea;
     std::map<std::string,int> rowOffsets;
     Processor& p;
@@ -2070,12 +2294,15 @@ void ViewEditor::exportSpectrum(const Tile& tile,bool png)
     juce::Image image;
     if (png)
     {
+        const auto holdIt=!tile.held && tile.spectrum.peakHold ? spectrumPeakHolds.find(tile.id) : spectrumPeakHolds.end();
+        const auto* holdPtr=holdIt!=spectrumPeakHolds.end() ? &holdIt->second.hold : nullptr;
         const auto width=juce::jlimit(320,2400,tile.area.getWidth());
         const auto height=juce::jlimit(180,1400,tile.area.getHeight());
         image=juce::Image(juce::Image::RGB,width,height,true);
         juce::Graphics graphics(image);
         graphics.fillAll(well);
-        drawPlot(graphics,"Spectrum",image.getBounds().reduced(8),{},tile.spectrum,layers.get(),false);
+        drawPlot(graphics,"Spectrum",image.getBounds().reduced(8),{},tile.spectrum,layers.get(),false,
+                 nullptr,0,false,ScopeLine::Smooth,nullptr,true,{},false,holdPtr);
     }
     const juce::String extension=png ? ".png" : ".csv";
     chooser=std::make_unique<juce::FileChooser>("Export spectrum",juce::File::getSpecialLocation(
@@ -2449,7 +2676,7 @@ void ViewEditor::editAnalysisBand(const juce::String& id,unsigned opened)
 {
     const auto node=findPane(screen,id);
     const auto type=node["viewer"].toString();
-    if (!hasAnalysisBand(type) || node.hasProperty("spectrumHold") ||
+    if (!hasAnalysisBand(type) || node.hasProperty("spectrumHold") || node.hasProperty("spectrogramFreeze") ||
         (type=="Classic Scope" && float(node.getProperty(settingKey(Smexoscope::kFreeze),0.f))>.5f)) return;
     const auto band=readAnalysisBand(node);
     auto window=std::make_unique<juce::AlertWindow>("Analysis filters","Enter a frequency in Hz, or Off.",juce::MessageBoxIconType::NoIcon,this);
@@ -2479,7 +2706,7 @@ void ViewEditor::editAnalysisBand(const juce::String& id,unsigned opened)
             }
             self->change([&](auto& state) {
                 auto target=findPane(active(state),id);
-                if (!target.isValid() || target["viewer"].toString()!=type || target.hasProperty("spectrumHold") ||
+                if (!target.isValid() || target["viewer"].toString()!=type || target.hasProperty("spectrumHold") || target.hasProperty("spectrogramFreeze") ||
                     (type=="Classic Scope" && float(target.getProperty(settingKey(Smexoscope::kFreeze),0.f))>.5f)) return;
                 if (*low>0.) target.setProperty("analysisLowCut",*low,nullptr); else target.removeProperty("analysisLowCut",nullptr);
                 if (*high>0.) target.setProperty("analysisHighCut",*high,nullptr); else target.removeProperty("analysisHighCut",nullptr);
@@ -2517,7 +2744,7 @@ void ViewEditor::editScopeFrequency(const juce::String& id,unsigned opened)
             });
         }),true);
 }
-void ViewEditor::drawPlot(juce::Graphics& g,const juce::String& type,Box box,const juce::String& scopeDisplay,const SpectrumDisplay& spectrum,const SpectrumLayers* fixed,bool cursor,const ScopeWindow* scopeWindow,int meterWeighting,bool splitChannels,ScopeLine line,const ScopeWaveAssets* frozenAudio,bool showScopePeaks,const juce::String& scopePane,bool frequencyColour)
+void ViewEditor::drawPlot(juce::Graphics& g,const juce::String& type,Box box,const juce::String& scopeDisplay,const SpectrumDisplay& spectrum,const SpectrumLayers* fixed,bool cursor,const ScopeWindow* scopeWindow,int meterWeighting,bool splitChannels,ScopeLine line,const ScopeWaveAssets* frozenAudio,bool showScopePeaks,const juce::String& scopePane,bool frequencyColour,const SpectrumPeakHold* spectrumHold)
 {
     if (box.isEmpty()) return;
     if (!fixed && last && type=="Layer Scope" && (scopeDisplay=="Sum" || scopeDisplay=="Difference"))
@@ -2575,12 +2802,48 @@ void ViewEditor::drawPlot(juce::Graphics& g,const juce::String& type,Box box,con
             const double maximum=std::min(spectrum.high,.5*data.sampleRate);
             if (!(maximum>spectrum.low)) continue;
             auto& column=spectrumColumns[{box.getWidth(),spectrum.low,maximum}];
-            paintSpectrumLayer(g,box,spectrum,column,data.spectrumDb,data.binHz,maximum,colour);
-            if (!row) for (int freq:{100,1000,10000})
+            const bool hasSplit=data.spectrumSecondaryDb.size()==data.spectrumDb.size()
+                && data.spectrumChannels!=adiview::SpectrumChannelMode::Combined;
+            const auto secondaryColour=colour.interpolatedWith(ink,.55f).withAlpha(.65f);
+            if (spectrumHold)
             {
-                if (freq<spectrum.low || freq>maximum) continue;
-                const auto px=box.getX()+juce::roundToInt(spectrum.position(freq,maximum)*box.getWidth());
-                text(g,freq<1000?"100 Hz":juce::String(freq/1000)+"k",{px+2,box.getBottom()-15,43,15},11,muted);
+                const auto heldPrimary=spectrumHold->held(layer.liveId,0);
+                if (heldPrimary.size()==data.spectrumDb.size())
+                {
+                    const auto smoothed=smoothSpectrumOctave(heldPrimary,spectrum.smoothingOctave,spectrumSmoothScratch);
+                    paintSpectrumLayer(g,box,spectrum,column,smoothed,data.binHz,maximum,colour.withAlpha(.55f),false,1.f);
+                }
+                if (hasSplit)
+                {
+                    const auto heldSecondary=spectrumHold->held(layer.liveId,1);
+                    if (heldSecondary.size()==data.spectrumSecondaryDb.size())
+                    {
+                        const auto smoothed=smoothSpectrumOctave(heldSecondary,spectrum.smoothingOctave,spectrumSmoothScratch);
+                        paintSpectrumLayer(g,box,spectrum,column,smoothed,data.binHz,maximum,secondaryColour.withAlpha(.45f),false,1.f);
+                    }
+                }
+            }
+            if (hasSplit)
+            {
+                const auto secondary=smoothSpectrumOctave(data.spectrumSecondaryDb,spectrum.smoothingOctave,spectrumSmoothScratch);
+                paintSpectrumLayer(g,box,spectrum,column,secondary,data.binHz,maximum,secondaryColour,false,1.25f);
+            }
+            const auto primary=smoothSpectrumOctave(data.spectrumDb,spectrum.smoothingOctave,spectrumSmoothScratch);
+            paintSpectrumLayer(g,box,spectrum,column,primary,data.binHz,maximum,colour);
+            if (!row)
+            {
+                if (hasSplit)
+                {
+                    const bool ms=data.spectrumChannels==adiview::SpectrumChannelMode::MidSide;
+                    text(g,ms?"M":"L",{box.getX()+34,box.getY()+2,14,13},10,colour);
+                    text(g,ms?"S":"R",{box.getX()+49,box.getY()+2,14,13},10,secondaryColour);
+                }
+                for (int freq:{100,1000,10000})
+                {
+                    if (freq<spectrum.low || freq>maximum) continue;
+                    const auto px=box.getX()+juce::roundToInt(spectrum.position(freq,maximum)*box.getWidth());
+                    text(g,freq<1000?"100 Hz":juce::String(freq/1000)+"k",{px+2,box.getBottom()-15,43,15},11,muted);
+                }
             }
         }
         else if (type=="Waveform" && !data.waveform.empty())
@@ -2822,9 +3085,9 @@ void ViewEditor::drawPlot(juce::Graphics& g,const juce::String& type,Box box,con
         g.setColour(ink.withAlpha(.4f));
         g.drawHorizontalLine(pointer.y,area.getX(),area.getRight());
         g.drawVerticalLine(pointer.x,area.getY(),area.getBottom());
-        auto label=Box(pointer.x+6,pointer.y-19,136,18).constrainedWithin(box);
+        auto label=Box(pointer.x+6,pointer.y-19,std::min(214,box.getWidth()),18).constrainedWithin(box);
         g.setColour(well.withAlpha(.9f)); g.fillRect(label);
-        text(g,juce::String(hz,hz<100?1:0)+" Hz   "+juce::String(level,1)+" dB",label.reduced(3,0),11,ink);
+        text(g,formatSpectrumCursor(hz,level),label.reduced(3,0),11,ink);
     }
 }
 }

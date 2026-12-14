@@ -58,6 +58,8 @@ class FileAudition
     bool hasSession() const noexcept { return command.load() == generation.load(); }
     // Host state, rate and lifecycle changes invalidate a monitor command without waiting for I/O.
     void reset() noexcept;
+    // Audio thread only. Clears transient crossfade/transition tails on host reset or bypass.
+    void resetAudio() noexcept;
     // Audio thread only. The original input is preserved on the analysis tap and in offline exports.
     void process(juce::AudioBuffer<float> &, double hostRate, bool offline,
                  std::optional<std::int64_t> playingSample = {}) noexcept;
