@@ -267,6 +267,7 @@ bool Processor::restoreState(const void* data,int size)
     fileAudition.reset();
     referenceMonitor.clearSelection();
     state=std::move(read);
+    presetSessionInvalidated.store(true,std::memory_order_release);
     settingsVersion.fetch_add(1,std::memory_order_release);
     return true;
 }

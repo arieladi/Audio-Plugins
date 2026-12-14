@@ -15,6 +15,7 @@
 #include "SpectrumDisplay.h"
 #include "../Classic/ClassicFace.h"
 #include <cmath>
+#include <cstring>
 #include <deque>
 #include <tuple>
 
@@ -36,6 +37,131 @@ juce::String reading(float v,const char* units)
     return !std::isfinite(v) || v<=-160 ? juce::String::fromUTF8("−∞ ")+units : juce::String(v,1)+" "+units;
 }
 juce::String idText(std::uint64_t id) { return juce::String::toHexString(static_cast<juce::int64>(id)); }
+
+juce::MemoryBlock encodeViewState(const juce::ValueTree& tree)
+{
+    juce::MemoryBlock bytes;
+    saveWaveDocument(tree, bytes);
+    return bytes;
+}
+
+juce::ValueTree parsePresetDocument(const juce::MemoryBlock& bytes)
+{
+    if (bytes.getSize() == 0)
+        return {};
+    auto tree = readWaveDocument(bytes.getData(), static_cast<int>(bytes.getSize()));
+    if (tree.isValid())
+        return tree;
+    const auto xmlText = juce::String::fromUTF8(static_cast<const char*>(bytes.getData()),
+                                                static_cast<int>(bytes.getSize()));
+    if (const auto xml = juce::parseXML(xmlText))
+        return juce::ValueTree::fromXml(*xml);
+    return {};
+}
+
+bool isSessionRoutingProperty(const juce::Identifier& key)
+{
+    const auto name = key.toString();
+    return name == "id"
+        || name == "shown"
+        || name == "name"
+        || name == "colour"
+        || name == "enabled"
+        || name == "target"
+        || name.startsWith("delay")
+        || (name.startsWith("scopeChannels") && name != "scopeChannels0");
+}
+
+void stripSessionRoutingProperties(juce::ValueTree& root)
+{
+    for (int i = root.getNumProperties() - 1; i >= 0; --i)
+    {
+        const auto key = root.getPropertyName(i);
+        if (isSessionRoutingProperty(key))
+            root.removeProperty(key, nullptr);
+    }
+}
+
+void stripVolatilePresetProperties(juce::ValueTree& node)
+{
+    if (node.hasType("View"))
+        stripSessionRoutingProperties(node);
+    if (node.hasType("Pane"))
+    {
+        node.removeProperty("id", nullptr);
+        ScopeWaveAssets::attach(node, {});
+    }
+    for (int i = 0; i < node.getNumChildren(); ++i)
+    {
+        auto child = node.getChild(i);
+        stripVolatilePresetProperties(child);
+    }
+}
+
+std::span<const char> waveTrailer(const juce::MemoryBlock& bytes) noexcept
+{
+    if (bytes.getSize() < 9u)
+        return {};
+    const auto* data = static_cast<const char*>(bytes.getData());
+    const auto len = juce::ByteOrder::littleEndianInt(data + 4);
+    const auto meta = static_cast<std::size_t>(len) + 9u;
+    if (len == 0u || meta >= bytes.getSize())
+        return {};
+    return { data + meta, bytes.getSize() - meta };
+}
+
+bool viewStatesEqual(const juce::MemoryBlock& a, const juce::MemoryBlock& b)
+{
+    if (a == b)
+        return true;
+    const auto trailerA = waveTrailer(a);
+    const auto trailerB = waveTrailer(b);
+    if (trailerA.size() != trailerB.size()
+        || (!trailerA.empty() && std::memcmp(trailerA.data(), trailerB.data(), trailerA.size()) != 0))
+        return false;
+    auto treeA = parsePresetDocument(a);
+    auto treeB = parsePresetDocument(b);
+    if (!treeA.isValid() || !treeB.isValid())
+        return false;
+    stripVolatilePresetProperties(treeA);
+    stripVolatilePresetProperties(treeB);
+    return treeA.isEquivalentTo(treeB);
+}
+
+std::vector<adi::FactoryPreset> viewFactoryPresets()
+{
+    auto makeSingleScreen = [](const char* screenName, juce::ValueTree rootPane)
+    {
+        juce::ValueTree tree("View", { { "version", 1 }, { "id", "1" } });
+        tree.setProperty("stereoScopes", true, nullptr);
+        juce::ValueTree screenNode("Screen", { { "name", screenName } });
+        screenNode.appendChild(std::move(rootPane), nullptr);
+        tree.appendChild(screenNode, nullptr);
+        tree.setProperty("active", 0, nullptr);
+        tree.setProperty("strip", true, nullptr);
+        return encodeViewState(tree);
+    };
+
+    return {
+        { "Default", [] { return encodeViewState(initialState(false, 1)); } },
+        { "Spectrum & Spectrogram", [=]
+          {
+              return makeSingleScreen("Spectrum", split(false, 0.55, pane("Spectrum"), pane("Spectrogram")));
+          } },
+        { "Loudness & Meters", [=]
+          {
+              return makeSingleScreen("Meters",
+                  split(true, 0.62, pane("Loudness"), split(false, 0.55, pane("Level Meter"), pane("Phase"))));
+          } },
+        { "Mix & Compare", [=]
+          {
+              auto grid = pane("Layer Scope");
+              grid.setProperty("scopeDisplay", "Grid", nullptr);
+              return makeSingleScreen("Compare",
+                  split(false, 0.52, split(true, 0.55, pane("Spectrum"), pane("Reference")), grid));
+          } },
+    };
+}
 
 class SendEditor final : public juce::AudioProcessorEditor,private juce::Timer
 {
@@ -329,6 +455,21 @@ public:
     {
         setWantsKeyboardFocus(true);
         for (auto* control:{&editMode,&sources,&layoutMenu,&strip,&undo,&redo}) addAndMakeVisible(*control);
+        addAndMakeVisible(presetBar);
+        if (p.presetSessionInvalidated.exchange(false, std::memory_order_acquire))
+            p.presetSession = {};
+        presetBar.configure({
+            p.getName(),
+            p.effectivePresetDirectory(),
+            ".adipreset",
+            adi::PresetStore::defaultMaxFileBytes,
+            &p.presetSession,
+            viewFactoryPresets(),
+            [this] { return capturePresetState(); },
+            [this](const juce::MemoryBlock& bytes) { return applyPresetState(bytes); },
+            viewStatesEqual,
+            [this] { return static_cast<std::uint64_t>(p.settingsVersion.load(std::memory_order_acquire)); }
+        });
         editMode.setClickingTogglesState(true);
         editMode.onClick=[this]{placeMeterButtons(); repaint();};
         sources.onClick=[this]{showSources();};
@@ -370,6 +511,9 @@ public:
         header.removeFromRight(8); layoutMenu.setBounds(header.removeFromRight(68));
         strip.setBounds(header.removeFromRight(70)); sources.setBounds(header.removeFromRight(68));
         editMode.setBounds(header.removeFromRight(74));
+        header.removeFromLeft(155);
+        header.removeFromRight(8);
+        presetBar.setBounds(header.removeFromLeft(std::min(240, std::max(0, header.getWidth()))));
         auto bar=Box(10,48,getWidth()-20,30);
         const int count=static_cast<int>(tabs.size());
         for (auto& b:tabs) { b->setBounds(bar.removeFromLeft(std::min(112,std::max(1,(getWidth()-20)/std::max(1,count)))-1)); bar.removeFromLeft(1); }
@@ -808,21 +952,74 @@ private:
         bandDrag.reset();
         repaint();
     }
-    using History=std::deque<juce::ValueTree>;
+    struct UndoEntry
+    {
+        juce::ValueTree state;
+        adi::PresetSession preset;
+    };
+    using History=std::deque<UndoEntry>;
     static juce::ValueTree active(juce::ValueTree s) { return s.getChild(int(s["active"])); }
+    void syncPresetBar(bool force = false)
+    {
+        if (p.presetSessionInvalidated.exchange(false, std::memory_order_acquire))
+        {
+            p.presetSession = {};
+            force = true;
+        }
+        presetBar.sync(force);
+    }
+    juce::MemoryBlock capturePresetState() const
+    {
+        auto tree = p.settings();
+        stripSessionRoutingProperties(tree);
+        tree.setProperty("id", "1", nullptr);
+        return encodeViewState(tree);
+    }
+    bool applyPresetState(const juce::MemoryBlock& bytes)
+    {
+        auto parsed = parsePresetDocument(bytes);
+        if (!validDocument(parsed, false) || !scopeDocumentFits(parsed))
+            return false;
+
+        // Keep the running session's identity and Sources Send routing intact across preset loads.
+        stripSessionRoutingProperties(parsed);
+        const auto live = p.settings();
+        for (int i = 0; i < live.getNumProperties(); ++i)
+        {
+            const auto key = live.getPropertyName(i);
+            if (isSessionRoutingProperty(key))
+                parsed.setProperty(key, live.getProperty(key), nullptr);
+        }
+        if (!validDocument(parsed, false) || !scopeDocumentFits(parsed))
+            return false;
+
+        // Smoothly release transient monitoring and reference audition so loading a preset never clicks.
+        endSweep();
+        clearMeterSolo();
+        cancelSync();
+        cancelMatch();
+        bandDrag.reset();
+        p.referenceMonitor.clearSelection();
+        p.fileAudition.reset();
+        p.monitorPane.clear();
+
+        change([&](auto& state) { state = parsed; });
+        return true;
+    }
     void change(std::function<void(juce::ValueTree&)> f)
     {
-        auto before=p.settings(); const auto version=p.settingsVersion.load();
+        auto before=p.settings(); auto beforePreset=p.presetSession; const auto prevVersion=p.settingsVersion.load();
         p.edit(f);
-        if (version==p.settingsVersion.load()) return;
-        undoStack.push_back(before); if (undoStack.size()>32) undoStack.pop_front();
+        if (prevVersion==p.settingsVersion.load()) return;
+        undoStack.push_back({std::move(before),std::move(beforePreset)}); if (undoStack.size()>32) undoStack.pop_front();
         redoStack.clear(); rebuild();
     }
     void step(History& from,History& to)
     {
         if (from.empty()) return;
-        to.push_back(p.settings()); auto saved=from.back(); from.pop_back();
-        p.edit([&](auto& s){s=saved;}); rebuild();
+        to.push_back({p.settings(),p.presetSession}); auto saved=std::move(from.back()); from.pop_back();
+        p.presetSession=std::move(saved.preset);
+        p.edit([&](auto& s){s=saved.state;}); rebuild();
     }
     void rebuild()
     {
@@ -870,6 +1067,7 @@ private:
         undo.setEnabled(!undoStack.empty()); redo.setEnabled(!redoStack.empty());
         referenceLayoutChanged = true;
         resized();
+        syncPresetBar(true);
     }
     std::map<std::tuple<int,double,double>,SpectrumColumns> spectrumColumns;
     struct FrozenPlot { juce::String encoded; std::shared_ptr<const std::vector<LayerPicture>> layers; ScopeWindow window; ScopeWaveAssets::Ptr audio; };
@@ -1095,6 +1293,7 @@ private:
         if (meterPane.isNotEmpty() && !p.referenceMonitor.selection().localListen()) clearMeterSolo();
         if (sweep && !sweepHeld(juce::ModifierKeys::getCurrentModifiersRealtime())) endSweep();
         if (version!=p.settingsVersion.load()) rebuild();
+        syncPresetBar();
         if (exportFailed->exchange(false))
             juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon,"Export viewer","Could not write this file.");
         updateReferences();
@@ -2189,6 +2388,7 @@ private:
     juce::ValueTree current,screen;
     unsigned version {};
     juce::TextButton editMode{"Edit layout"},sources{"Sources"},layoutMenu{"Layouts"},strip{"Readouts"},undo{"Undo"},redo{"Redo"};
+    adi::PresetBar presetBar;
     std::unique_ptr<juce::FileChooser> chooser;
     std::vector<std::unique_ptr<ScreenTab>> tabs;
     void screenMenu(int index);

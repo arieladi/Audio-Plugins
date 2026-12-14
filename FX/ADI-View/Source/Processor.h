@@ -1,5 +1,6 @@
 #pragma once
 #include "CheckedStateProcessor.h"
+#include "PresetBar.h"
 #include "FileAudition.h"
 #include "ReferenceMonitor.h"
 #include "HostFamily.h"
@@ -53,6 +54,12 @@ public:
     FileAudition fileAudition;
     ReferenceMonitor referenceMonitor;
     juce::String monitorPane; // Transient editor control. Never written to the project.
+    adi::PresetSession presetSession; // Editor-side preset tracking. Never written to the project.
+    std::atomic<bool> presetSessionInvalidated {};
+    void setPresetDirectoryForTesting(const juce::File& directory) { presetDirectory = directory; }
+    juce::File effectivePresetDirectory() const {
+        return presetDirectory != juce::File{} ? presetDirectory : adi::PresetStore::defaultDirectory(getName());
+    }
     EndpointInfo endpoint() const;
     std::vector<FoundEndpoint> destinations() const;
     LinkState connection() const noexcept { return link.load(); }
@@ -89,5 +96,6 @@ private:
     std::uint64_t epoch = 1;
     std::optional<std::int64_t> nextSample;
     bool wasPlaying {};
+    juce::File presetDirectory;
 };
 }
