@@ -1,4 +1,5 @@
 #include "Processor.h"
+#include "../../../Shared/ComparisonSlots.h"
 #include "../../../Shared/DecimalFloat.h"
 #include "Editor.h"
 #include <algorithm>
@@ -17,7 +18,6 @@ Processor::Processor()
     for (std::size_t i = 0; i < raw.size(); ++i)
         raw[i] = state.getRawParameterValue(ids[i]);
     (void)revertMidiMappings();
-    comparison.initialize(*this);
 }
 Controls Processor::controls() const noexcept
 {
@@ -26,13 +26,54 @@ Controls Processor::controls() const noexcept
         v[i] = raw[i]->load(std::memory_order_relaxed);
     return v;
 }
+UserSettings Processor::settings(const Controls& v) noexcept
+{
+    // Values are handed over as the controls hold them; nothing is combined here.
+    UserSettings s;
+    s.thresholdDb = v[threshold];
+    s.upwardThresholdDb = v[upwardThreshold];
+    s.ratio = v[ratio];
+    s.upwardRatio = v[upwardRatio];
+    s.rangeDb = v[range];
+    s.style = static_cast<Style>(std::clamp(static_cast<int>(v[style]), 0, styleCount - 1));
+    s.attackMs = v[attack];
+    s.releaseMs = v[release];
+    s.holdMs = v[hold];
+    s.kneeDb = v[knee];
+    s.lookaheadMs = v[ahead];
+    s.lookaheadOn = v[aheadOn] > .5f;
+    s.keyLevelLeftDb = v[keyLevelL];
+    s.keyMixLeft = v[keyMixL];
+    s.keyLevelRightDb = v[keyLevelR];
+    s.keyMixRight = v[keyMixR];
+    s.externalKey = v[external] > .5f;
+    s.keyLowPassHz = v[lowPass];
+    s.keyHighPassHz = v[highPass];
+    s.listenToKey = v[listen] > .5f;
+    s.wetAmplitude = v[wet];
+    s.wetPan = v[wetPan];
+    s.dryAmplitude = v[dry];
+    s.dryPan = v[dryPan];
+    s.midiTrigger = v[midi] > .5f;
+    s.oversampling = std::clamp(static_cast<int>(v[quality]), 0, 2);
+    s.expertMode = v[expert] > .5f;
+    s.midSide = v[midSide] > .5f;
+    s.inputAmplitude = v[input];
+    s.inputPan = v[inputPan];
+    s.outputAmplitude = v[output];
+    s.outputPan = v[outputPan];
+    s.bypass = v[bypass] > .5f;
+    return s;
+}
 void Processor::prepareToPlay(double rate, int maximumFrames)
 {
-    auto next = std::make_unique<GateAudio>();
-    next->prepare(rate, maximumFrames);
-    monoPlane.resize(static_cast<std::size_t>(next->capacity()));
-    displayInput.setSize(4, next->capacity());
-    displayGain.setSize(2, next->capacity());
+    blockCapacity = std::clamp(maximumFrames, 1, maxBlockSize);
+    auto next = std::make_unique<path::PathState>();
+    path::prepare(*next, rate, blockCapacity);
+    for (auto& plane : keyCopy)
+        plane.assign(static_cast<std::size_t>(blockCapacity), 0.f);
+    displayInput.setSize(4, blockCapacity);
+    displayGain.setSize(2, blockCapacity);
     meterClock.prepare(rate);
     meterFrames = 0;
     meterInput = {};
@@ -41,14 +82,14 @@ void Processor::prepareToPlay(double rate, int maximumFrames)
     meterMin = meterMax = 1;
     held = {};
     noteCount = 0;
-    setLatencySamples(next->configure(controls()));
+    setLatencySamples(path::latencySamples(*next, settings(controls())));
     engine = std::move(next);
 }
 void Processor::releaseResources() { engine.reset(); }
 void Processor::reset()
 {
     if (engine)
-        engine->reset();
+        path::reset(*engine);
     meterClock.reset();
     held = {};
     noteCount = 0;
@@ -60,18 +101,11 @@ void Processor::reset()
 }
 float Processor::staticOutputDb(float inputDb, bool previouslyOpen) const noexcept
 {
-    const Controls v = controls();
-    adi::mix::gate::Settings s;
-    s.style = static_cast<adi::mix::gate::Style>(static_cast<int>(v[style]));
-    const bool up = s.style == adi::mix::gate::Style::Upward;
-    s.thresholdDb = v[up ? upwardThreshold : threshold];
-    s.ratio = v[up ? upwardRatio : ratio];
-    s.kneeDb = v[knee];
-    s.rangeDb = v[range];
-    s.attackSeconds = v[attack] * .001f;
-    s.releaseSeconds = v[release] * .001f;
-    s.holdMs = v[hold];
-    return inputDb + adi::mix::gate::targetGainDb(s, inputDb, previouslyOpen);
+    return inputDb + gain::staticGainDb(settings(controls()), inputDb, previouslyOpen);
+}
+float Processor::keyFilterResponseDb(float frequencyHz) const noexcept
+{
+    return path::keyFilterResponseDb(settings(controls()), getSampleRate(), frequencyHz);
 }
 bool Processor::isBusesLayoutSupported(const BusesLayout& layout) const
 {
@@ -116,48 +150,59 @@ void Processor::process(juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi
     if (recall.exchange(false))
         reset();
     Controls v = controls();
+    UserSettings s = settings(v);
     auto configure = [&]
     {
-        const int latency = engine->configure(v);
+        const int latency = path::latencySamples(*engine, s);
         if (latency != getLatencySamples())
             setLatencySamples(latency);
     };
     configure();
-    const bool stereo = main.getNumChannels() == 2;
+    const bool stereo = main.getNumChannels() >= 2;
     const bool editorVisible = watchMeters.load(std::memory_order_relaxed);
-    const int keys = getChannelCountOfBus(true, 1);
+    const int keys = std::min(getChannelCountOfBus(true, 1), 2);
     auto ext = getBusBuffer(buffer, true, 1);
     auto render = [&](int first, int last)
     {
         const bool watching = editorVisible && v[display] > .5f;
-        const bool bypassed = hostBypass || v[bypass] > .5f;
         while (first < last)
         {
-            const int count = std::min(last - first, engine->capacity());
-            float* data[2]{main.getWritePointer(0, first),
-                           stereo ? main.getWritePointer(1, first) : monoPlane.data()};
-            if (!stereo)
-                std::copy_n(data[0], count, data[1]);
-            const float* key[2]{keys ? ext.getReadPointer(0, first) : nullptr,
-                                keys ? ext.getReadPointer(keys > 1 ? 1 : 0, first) : nullptr};
-            GainTrace trace;
+            const int count = std::min(last - first, blockCapacity);
+            // The shell changes nothing in the audio: it hands the main bus over in place
+            // and gives the key bus as its own copy, so the two never overlap.
+            float* data[2]{main.getWritePointer(0, first), stereo ? main.getWritePointer(1, first) : nullptr};
+            const float* key[2]{};
+            for (int ch = 0; ch < keys; ++ch)
+            {
+                std::copy_n(ext.getReadPointer(ch, first), count, keyCopy[static_cast<std::size_t>(ch)].data());
+                key[ch] = keyCopy[static_cast<std::size_t>(ch)].data();
+            }
+            path::Block block;
+            block.main = data;
+            block.key = keys > 0 ? key : nullptr;
+            block.numChannels = stereo ? 2 : 1;
+            block.keyChannels = keys;
+            block.numSamples = count;
+            block.notesHeld = noteCount > 0;
+            block.hostBypassed = hostBypass;
             const bool useKey = v[expert] > .5f && v[external] > .5f;
             if (watching)
             {
-                trace = {displayGain.getWritePointer(0), displayGain.getWritePointer(1)};
+                block.gainLow = displayGain.getWritePointer(0);
+                block.gainHigh = displayGain.getWritePointer(1);
                 for (int ch = 0; ch < 2; ++ch)
                 {
-                    displayInput.copyFrom(ch, 0, data[ch], count);
+                    displayInput.copyFrom(ch, 0, data[stereo ? ch : 0], count);
                     if (useKey)
                     {
-                        if (key[ch])
-                            displayInput.copyFrom(2 + ch, 0, key[ch], count);
+                        if (keys > 0)
+                            displayInput.copyFrom(2 + ch, 0, key[std::min(ch, keys - 1)], count);
                         else
                             displayInput.clear(2 + ch, 0, count);
                     }
                 }
             }
-            engine->process(data, key, count, stereo, noteCount > 0, bypassed, trace);
+            path::process(*engine, s, block);
             for (int pos = 0; watching && pos < count;)
             {
                 const int window = std::min(count - pos, meterClock.length() - meterFrames);
@@ -174,9 +219,9 @@ void Processor::process(juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi
                 if (noteCount > 0 && v[midi] > .5f)
                     meterKey = std::max(meterKey, 1.f);
                 meterMin =
-                    std::min(meterMin, juce::FloatVectorOperations::findMinimum(trace.lowest + pos, window));
+                    std::min(meterMin, juce::FloatVectorOperations::findMinimum(block.gainLow + pos, window));
                 meterMax =
-                    std::max(meterMax, juce::FloatVectorOperations::findMaximum(trace.highest + pos, window));
+                    std::max(meterMax, juce::FloatVectorOperations::findMaximum(block.gainHigh + pos, window));
                 meterFrames += window;
                 pos += window;
                 if (meterFrames == meterClock.length())
@@ -220,6 +265,7 @@ void Processor::process(juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi
         if (cc && applyController(bytes[1], bytes[2]))
         {
             v = controls();
+            s = settings(v);
             configure();
         }
         note(event.getMessage());
@@ -233,16 +279,11 @@ void Processor::processBlockBypassed(juce::AudioBuffer<float>& b, juce::MidiBuff
 {
     process(b, m, true);
 }
-void Processor::selectComparisonSlot(int slot)
-{
-    comparison.selectSlotWithUndo(slot, *this, state, undo);
-}
 void Processor::getStateInformation(juce::MemoryBlock& data)
 {
     auto tree = state.copyState();
     tree.setProperty("version", 1, nullptr);
     storeMappings(tree);
-    comparison.writeToTree(tree, *this);
     if (auto xml = tree.createXml())
         copyXmlToBinary(*xml, data);
 }
@@ -255,6 +296,8 @@ bool Processor::restoreState(const void* data, int size)
         return false;
     auto tree = juce::ValueTree::fromXml(*xml);
     adi::MidiLearn::Mapping savedMappings;
+    // Songs saved by version 0.1 may carry its stored A/B slots. They are checked as
+    // before and set aside: this version keeps A/B in the window only.
     adi::ParameterComparisonSlots::Restored savedComparison;
     if (!readMappings(tree, savedMappings)
         || !adi::ParameterComparisonSlots::readFromTree(tree, *this, savedComparison)
@@ -275,7 +318,6 @@ bool Processor::restoreState(const void* data, int size)
     }
     restoreProjectMappings(savedMappings);
     state.replaceState(tree);
-    comparison.applyRestored(savedComparison, *this);
     recall.store(true);
     return true;
 }
