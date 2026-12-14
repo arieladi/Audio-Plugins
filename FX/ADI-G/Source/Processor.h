@@ -1,13 +1,16 @@
 #pragma once
-#include "../../../Shared/ComparisonSlots.h"
 #include "../../../Shared/MidiMappedProcessor.h"
 #include "../../../Shared/MeterColumnClock.h"
-#include "GateAudio.h"
+#include "GatePath.h"
+#include "Parameters.h"
 #include <array>
 #include <bitset>
+#include <memory>
+#include <vector>
 
 namespace adig
 {
+using Controls = std::array<float, controlCount>;
 class Processor final : public adi::MidiMappedProcessor
 {
   public:
@@ -36,9 +39,6 @@ class Processor final : public adi::MidiMappedProcessor
     juce::AudioProcessorEditor* createEditor() override;
     void getStateInformation(juce::MemoryBlock&) override;
     bool restoreState(const void*, int) override;
-    int activeComparisonSlot() const noexcept { return comparison.activeSlot(); }
-    void selectComparisonSlot(int slot);
-    void copyComparisonSlot() { comparison.copyCurrentToOther(*this); }
 
     juce::UndoManager undo;
     juce::AudioProcessorValueTreeState state;
@@ -51,15 +51,19 @@ class Processor final : public adi::MidiMappedProcessor
     };
     std::array<Column, columns> history;
     std::atomic<unsigned> published{0};
+    // For the editor: the gain computer's static curve and the path's key filter curve.
     float staticOutputDb(float inputDb, bool previouslyOpen) const noexcept;
+    float keyFilterResponseDb(float frequencyHz) const noexcept;
 
   private:
     Controls controls() const noexcept;
+    static UserSettings settings(const Controls&) noexcept;
     void process(juce::AudioBuffer<float>&, juce::MidiBuffer&, bool);
     void note(const juce::MidiMessage&) noexcept;
     std::array<std::atomic<float>*, controlCount> raw{};
-    std::unique_ptr<GateAudio> engine;
-    std::vector<float> monoPlane;
+    std::unique_ptr<path::PathState> engine;
+    std::array<std::vector<float>, 2> keyCopy;
+    int blockCapacity = 0;
     juce::AudioBuffer<float> displayInput, displayGain;
     std::array<std::bitset<128>, 16> held{};
     int noteCount = 0, meterFrames = 0;
@@ -67,6 +71,5 @@ class Processor final : public adi::MidiMappedProcessor
     std::array<float, 2> meterInput{}, meterOutput{};
     float meterKey = 0, meterMin = 1, meterMax = 1;
     std::atomic<bool> recall{false};
-    adi::ParameterComparisonSlots comparison;
 };
 } // namespace adig

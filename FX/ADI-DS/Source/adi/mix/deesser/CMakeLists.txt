@@ -20,7 +20,7 @@ endif()
 set_target_properties(adi_mix_deesser PROPERTIES POSITION_INDEPENDENT_CODE ON)
 target_include_directories(adi_mix_deesser
     PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/../../.."
-    PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../../../../../ADI-G/Source" "${CMAKE_CURRENT_SOURCE_DIR}/../../../../../ADI-L/Source/Dsp")
+    PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../../../../../ADI-L/Source/Dsp")
 target_compile_features(adi_mix_deesser PUBLIC cxx_std_20)
 
 function(adi_deesser_warnings target)
