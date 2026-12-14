@@ -7,8 +7,6 @@
 // gain computer (GateGain.h) for the gain and applies it; it does not decide
 // how large the gain is or how it moves in time.
 //
-// See CLEAN-ROOM.md in the folder above for what each function must achieve.
-//
 // Rules: plain C++20 and the standard library only (no JUCE), so this file
 // builds on its own. Everything except prepare and keyFilterResponseDb runs on
 // the audio thread: no allocation, no locks, no system calls, no exceptions

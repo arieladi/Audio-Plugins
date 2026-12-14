@@ -6,15 +6,13 @@
 // held MIDI note does. It never touches the audio itself: the path
 // (GatePath.h) feeds it the trigger and applies the gain it returns.
 //
-// See CLEAN-ROOM.md in the folder above for what each function must achieve.
-//
 // Rules: plain C++20 and the standard library only (no JUCE), so this file
 // builds on its own. Everything except prepare runs on the audio thread: no
 // allocation, no locks, no system calls, no exceptions there.
 //
-// Round 2: Classic and Ducking are worked out in GateGain.cpp; each of the four
+// Classic and Ducking are worked out in GateGain.cpp; each of the four
 // other styles has files of its own (GateGainClean.h and so on) that
-// GateGain.cpp calls. This file and GateGain.cpp are frozen in round 2.
+// GateGain.cpp calls.
 #include "GateGainClean.h"
 #include "GateGainGuitar.h"
 #include "GateGainUpward.h"
@@ -63,8 +61,8 @@ struct WeightSection
 };
 
 // The members up to `weight` are the shared memory: the chain of Classic and
-// Ducking works on them, and so does each other style as long as its builder
-// has not given it memory of its own. When the Style control moves while audio
+// Ducking works on them, and so does each other style that has no memory of
+// its own. When the Style control moves while audio
 // plays, the next style goes on from what the last one left there. What
 // Classic and Ducking read of it at their first block after another style:
 //   fresh              true: nothing processed since prepare / reset; they then
@@ -92,7 +90,7 @@ struct GainState
     GainChannel channel[maxChannels];
     WeightSection weight[maxChannels][2]; // per trigger channel
     int lastStyle = -1;          // the Style of the last block processed (-1: none since prepare / reset)
-    // Each style's own memory (GateGainClean.h and so on); each belongs to that style's builder.
+    // Each style's own memory (GateGainClean.h and so on).
     clean::State clean;
     vocal::State vocal;
     guitar::State guitar;
@@ -102,7 +100,7 @@ struct GainState
 // Called when the host prepares playback, not on the audio thread. sampleRate
 // is the rate at which process will be called for this state: the host rate,
 // or a multiple of it if the path runs the gain computer oversampled (44100 Hz
-// up to 4 x 96000 Hz for what is compared with the pack; a host may ask for
+// up to 4 x 96000 Hz for what is compared with the recordings; a host may ask for
 // any rate, and prepare must not fail there). Leaves the state as after reset.
 void prepare(GainState &state, double sampleRate, int maxBlock);
 

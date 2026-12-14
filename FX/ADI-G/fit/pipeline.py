@@ -766,7 +766,7 @@ def main():
     midi = fit_midi_level(fits["duck"]) if "duck" in fits else 0.0
     for f in fits.values():
         f["midi_level"] = midi
-    lines = ["// Written by fit/pipeline.py from the measurement pack. Do not edit by hand.",
+    lines = ["// Written by fit/pipeline.py from the recordings (see PROVENANCE.md). Do not edit by hand.",
              "// The StyleFit of Classic and of Ducking, in this order; see GateGainFit.h."]
     for style in STYLES:
         if style in fits and "att" in fits[style]:

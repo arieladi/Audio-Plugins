@@ -3,10 +3,8 @@
 // Style control stands on Upward (how the trigger is read, the static law, the
 // timing, how the two channels are linked, what a held MIDI note does).
 //
-// This file, GateGainUpward.cpp and GateGainUpwardFitted.inc belong to the builder
-// of the Upward style, who may rewrite all three completely. GateGain.cpp (frozen)
-// calls the functions below and nothing else of this style. Do not change their
-// names or signatures; State and everything in the .cpp are yours.
+// This file, GateGainUpward.cpp and GateGainUpwardFitted.inc hold the Upward
+// style. GateGain.cpp calls the functions below and nothing else of this style.
 //
 // The style keeps its gate in memory of its own (State below); GateGainUpward.cpp
 // says how it works.

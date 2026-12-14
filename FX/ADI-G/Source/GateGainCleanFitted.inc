@@ -1,4 +1,4 @@
-// Written by fit/clean/pipeline.py from the measurement pack. Do not edit by hand.
+// Written by fit/clean/pipeline.py from the recordings (see PROVENANCE.md). Do not edit by hand.
 // The fitted numbers of the Clean style (one clean::Fit; see GateGainClean.h).
     {
         0.04462122f, 4.428541f, 0.1371747f, 0.1f, 0.6140501f, 0.f, 0.1323935f,

@@ -1,10 +1,10 @@
 // Checks of the Clean style of the gain computer, and that style's simulator
-// for its fitting scripts. Owned by the builder of the Clean style.
+// for its fitting scripts.
 //
 // Without arguments: runs the checks (this is how ctest calls it) and returns
 // 0 when all pass: the three rules every style is held to, and the style
 // against numbers read from the reference's recordings (written out below by
-// fit/clean/make_check_numbers.py; a check never reads the pack).
+// fit/clean/make_check_numbers.py; a check never reads the recordings).
 //
 // With arguments it is a simulator, so that the fitting scripts can run the
 // style on a key signal without the plug-in:
@@ -106,7 +106,7 @@ struct Reading
     double ms, db;
 };
 
-// ---- reference numbers: written by fit/clean/make_check_numbers.py from the pack ----
+// ---- reference numbers: written by fit/clean/make_check_numbers.py from the recordings (see PROVENANCE.md) ----
 // after the 0.5 s section at -10 dBFS ends: ms, gain dB (cle_expon_scext, key tstep)
 const Reading afterLongSection[] = {
     {30, -0.124},
@@ -230,7 +230,7 @@ void checks()
         expectNear("same result for any cut", worst, 0.0, 0.0);
     }
 
-    // Range 0 dB changes nothing (the pack's "no gain change" group: the
+    // Range 0 dB changes nothing (the recordings' "no gain change" group: the
     // output is the input bit for bit).
     {
         UserSettings s = base(ownStyle);

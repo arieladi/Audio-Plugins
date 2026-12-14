@@ -1,4 +1,4 @@
-// Written by fit/pipeline.py from the measurement pack. Do not edit by hand.
+// Written by fit/pipeline.py from the recordings (see PROVENANCE.md). Do not edit by hand.
 // The StyleFit of Classic and of Ducking, in this order; see GateGainFit.h.
     // Classic
     {

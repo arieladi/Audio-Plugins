@@ -3,7 +3,7 @@
 // situation a host creates (rates, block sizes, mono and stereo, with and
 // without a key bus, every style and many settings) and that a few promises a
 // host relies on hold. They say nothing about how the gate should sound: that
-// is compared against the measurement pack, outside this file.
+// is compared against the recordings, outside this file.
 //
 // Plain C++20, no JUCE. Exit code 0 = all passed.
 #include "../Source/GatePath.h"

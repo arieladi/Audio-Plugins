@@ -1,10 +1,10 @@
 // Checks of the Vocal style of the gain computer, and that style's simulator
-// for its fitting scripts. Owned by the builder of the Vocal style.
+// for its fitting scripts.
 //
 // Without arguments: runs the checks (this is how ctest calls it) and returns
 // 0 when all pass. Add checks that compare the style with numbers read from
 // the reference's recordings (written out here with the recording they come
-// from; a check never reads the pack).
+// from; a check never reads the recordings).
 //
 // With arguments it is a simulator, so that the fitting scripts can run the
 // style on a key signal without the plug-in:
@@ -133,7 +133,7 @@ void checks()
         expectNear("same result for any cut", worst, 0.0, 0.0);
     }
 
-    // Range 0 dB changes nothing (the pack's "no gain change" group: the
+    // Range 0 dB changes nothing (the recordings' "no gain change" group: the
     // output is the input bit for bit).
     {
         UserSettings s = base(ownStyle);
@@ -148,8 +148,8 @@ void checks()
     }
 
     // The base setting on a 0.5 s section of 1 kHz at -10 dBFS over a bed at
-    // -50 dBFS, against the reference's gain (the pack's README, section 5,
-    // "Timing at the base setting": probe recording keyed by tstep, Vocal):
+    // -50 dBFS, against the reference's gain (timing at the base setting:
+    // probe recording keyed by tstep, Vocal):
     // dB at times after the section starts and after it ends.
     {
         const auto g = run(base(ownStyle), stepSignal(48000.0, 2.0, -50.0, -10.0, 0.5, 1.0), 48000.0, 512);

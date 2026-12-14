@@ -1,4 +1,4 @@
-// Written by fit/vocal/pipeline.py from the measurement pack. Do not edit by hand.
+// Written by fit/vocal/pipeline.py from the recordings (see PROVENANCE.md). Do not edit by hand.
 // The fitted numbers of the Vocal style, in the order of ADIG_VOCAL_NUMBERS (GateGainVocal.cpp).
     26.0193f, // weightGainDb
     5261.217f, // weightHz

@@ -17,10 +17,10 @@
 // hold, expert, mixl, mixr, levl, levr, midi, block; and f.<name> to replace
 // fitted numbers (see readOptions below).
 //
-// Round 2: this file is frozen. It runs every style, but f.<name> reaches the
+// It runs every style, but f.<name> reaches the
 // numbers of Classic and Ducking only: Clean, Vocal, Guitar and Upward each
 // have a check program and simulator of their own (GainChecksClean.cpp and
-// so on) that their builder owns.
+// so on).
 //
 //   ADIGGainChecks tone <rate> <frequency> <level dBFS> <seconds> [name=value ...]
 //
@@ -194,7 +194,7 @@ void checks()
         expectNear("upward with a held note", settled(u, -12.0, 48000.0, true), 0.0, 0.01);
     }
 
-    // Two channels (the pack's linkstep recordings, Classic, Expert Mode on):
+    // Two channels (the linkstep recordings, Classic, Expert Mode on):
     // left 1 kHz at -32 dBFS, right at -38 dBFS. Fully linked (mixes 0) both
     // channels follow the louder one: -10.95 dB. With the mixes at -0.25 and
     // +0.25 the right channel hears the left one 2.5 dB lower: -33.44 dB.
@@ -255,7 +255,7 @@ void checks()
         expectNear("same result for any cut", worst, 0.0, 0.0);
     }
 
-    // Range 0 dB changes nothing, in every style (the pack's "no gain change"
+    // Range 0 dB changes nothing, in every style (the recordings' "no gain change"
     // group: the output is the input bit for bit).
     for (int style = 0; style < styleCount; ++style)
     {
@@ -271,7 +271,7 @@ void checks()
     }
 
     // A held MIDI note opens a gate whose key stays below the threshold, and
-    // does nothing with MIDI Trigger off (the pack's MIDI group, Classic).
+    // does nothing with MIDI Trigger off (the recorded MIDI group, Classic).
     {
         UserSettings s = base(Style::classic);
         s.thresholdDb = 0.f;

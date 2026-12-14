@@ -1,5 +1,4 @@
-// The Guitar style of the gain computer of ADI-G. Owned by the builder of the
-// Guitar style (see GateGainGuitar.h and ROUND2.md).
+// The Guitar style of the gain computer of ADI-G (see GateGainGuitar.h).
 //
 // What the recordings show this style to be, stage by stage (every number is
 // in GateGainGuitarFitted.inc, written by fit/guitar/pipeline.py):
@@ -150,7 +149,7 @@ constexpr double steepestSlope = 99.0;
 // factor exp(-dt / tau) is held in single precision: the recordings show the
 // time constants of the slow poles off by exactly that rounding (Attack 100 ms
 // reads 2006.99 for 2005, Attack 1000 ms about 0.6 % long, Release 1000 ms
-// reads 1004.7 for 1005: fit/guitar/README.md). The level's fall, whose time
+// reads 1004.7 for 1005). The level's fall, whose time
 // constant moves with the envelope, is kept the same way, sample by sample:
 // with it the closing after a section agrees to 0.00002 dB, without to 0.005.
 inline double keptPole(double x) noexcept // x = dt / tau
@@ -263,7 +262,7 @@ inline Law lawOf(const Glide *g) noexcept
 // unit), in ms. The recordings give the length for a few steps per control;
 // small steps take long, large ones short. Between the measured steps the
 // rate 1 / length is taken as a straight line over the square of the step
-// (the one simple form the measured lengths come near, see fit/guitar/README.md),
+// (the one simple form the measured lengths come near),
 // from 1 / long at no step at all through the measured points, and on past the
 // last one with the last slope until the shortest length is reached.
 inline double glideMs(const Fit &f, int k, double distance) noexcept

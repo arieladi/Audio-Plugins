@@ -3,10 +3,8 @@
 // Style control stands on Vocal (how the trigger is read, the static law, the
 // timing, how the two channels are linked, what a held MIDI note does).
 //
-// This file, GateGainVocal.cpp and GateGainVocalFitted.inc belong to the builder
-// of the Vocal style, who may rewrite all three completely. GateGain.cpp (frozen)
-// calls the functions below and nothing else of this style. Do not change their
-// names or signatures; State and everything in the .cpp are yours.
+// This file, GateGainVocal.cpp and GateGainVocalFitted.inc hold the Vocal
+// style. GateGain.cpp calls the functions below and nothing else of this style.
 //
 // What the style does is told at the top of GateGainVocal.cpp. It keeps its gate
 // in memory of its own (State below) and uses of the shared memory only the

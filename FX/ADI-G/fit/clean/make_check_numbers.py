@@ -35,7 +35,7 @@ def table(name, comment, setting, key, which, from_end, times_ms):
 
 
 def main():
-    print("// ---- reference numbers: written by fit/clean/make_check_numbers.py from the pack ----")
+    print("// ---- reference numbers: written by fit/clean/make_check_numbers.py from the recordings (see PROVENANCE.md) ----")
     off = [30, 50, 100, 200, 300, 500]
     table("afterLongSection", "after the 0.5 s section at -10 dBFS ends: ms, gain dB", "cle_expon_scext", "tstep", 2, True, off)
     table("afterHalfMsBurst", "after the 0.5 ms burst ends", "cle_expon_scext", "tburst", 0, True, [30, 50, 80, 100, 150])

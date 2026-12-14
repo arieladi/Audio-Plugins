@@ -395,7 +395,7 @@ def one(v):
 
 
 def text_of(f):
-    lines = ["// Written by fit/clean/pipeline.py from the measurement pack. Do not edit by hand.",
+    lines = ["// Written by fit/clean/pipeline.py from the recordings (see PROVENANCE.md). Do not edit by hand.",
              "// The fitted numbers of the Clean style (one clean::Fit; see GateGainClean.h).",
              "    {",
              "        " + ", ".join(one(f[n]) for n in ("detRise", "detFall", "detFallPerHold", "window", "windowPerHold", "trim", "under1k")) + ",",

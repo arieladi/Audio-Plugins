@@ -1,5 +1,4 @@
-// The Upward style of the gain computer of ADI-G. Owned by the builder of the
-// Upward style (see GateGainUpward.h and ROUND2.md).
+// The Upward style of the gain computer of ADI-G (see GateGainUpward.h).
 //
 // What the recordings show, and what this file does (every number is in
 // GateGainUpwardFitted.inc, written by fit/upward/pipeline.py):

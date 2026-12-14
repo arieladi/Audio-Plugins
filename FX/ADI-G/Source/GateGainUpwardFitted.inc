@@ -1,5 +1,5 @@
 // The fitted numbers of the Upward style, in the order of GateGainUpwardNumbers.h.
-// Written by fit/upward/pipeline.py from the measurement pack; do not edit by hand.
+// Written by fit/upward/pipeline.py from the recordings (see PROVENANCE.md); do not edit by hand.
 0.2000005f, // attackFloorMs
 0.6f, // holdFraction
 5.00132f, // releaseFloorMs

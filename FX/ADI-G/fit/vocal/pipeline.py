@@ -446,7 +446,7 @@ def stage_rate(numbers):
 
 
 def text_of(numbers):
-    lines = ["// Written by fit/vocal/pipeline.py from the measurement pack. Do not edit by hand.",
+    lines = ["// Written by fit/vocal/pipeline.py from the recordings (see PROVENANCE.md). Do not edit by hand.",
              "// The fitted numbers of the Vocal style, in the order of ADIG_VOCAL_NUMBERS (GateGainVocal.cpp)."]
     for n in ORDER:
         v = "%.7g" % numbers[n]

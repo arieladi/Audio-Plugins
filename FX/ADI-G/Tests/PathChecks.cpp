@@ -1,6 +1,6 @@
 // Checks of the signal path against what the reference was recorded doing.
-// The numbers are in PathCheckData.h, written from the measurement pack by
-// fit/path_make_check_data.py; this program runs without the pack.
+// The numbers are in PathCheckData.h, written from the recordings by
+// fit/path_make_check_data.py; this program runs without them.
 //
 // Every check here keeps the gate out of the picture: Range 0 dB and ratios of
 // 1:1, where the reference gives its input back, so the same checks hold with

@@ -1,6 +1,6 @@
-// The Clean style of the gain computer of ADI-G. Owned by the builder of the
-// Clean style (see GateGainClean.h and ROUND2.md). Every number is in
-// GateGainCleanFitted.inc, written by fit/clean/pipeline.py from the pack.
+// The Clean style of the gain computer of ADI-G (see GateGainClean.h). Every
+// number is in GateGainCleanFitted.inc, written by fit/clean/pipeline.py
+// from the recordings (see PROVENANCE.md).
 //
 // What the recordings show, and what this file does:
 //

@@ -554,7 +554,7 @@ def main():
     numbers = plain_values(numbers)
     numbers.update(glide(numbers))
 
-    text = "// Written by fit/guitar/pipeline.py from the measurement pack. Do not edit by hand.\n"
+    text = "// Written by fit/guitar/pipeline.py from the recordings (see PROVENANCE.md). Do not edit by hand.\n"
     text += "// The fitted numbers of the Guitar style, by name (see GateGainGuitar.cpp).\n"
     for name in ORDER:
         text += '    {"%s", %.6g},\n' % (name, numbers[name])

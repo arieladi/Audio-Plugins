@@ -1,10 +1,10 @@
 // Checks of the Upward style of the gain computer, and that style's simulator
-// for its fitting scripts. Owned by the builder of the Upward style.
+// for its fitting scripts.
 //
 // Without arguments: runs the checks (this is how ctest calls it) and returns
 // 0 when all pass. Add checks that compare the style with numbers read from
 // the reference's recordings (written out here with the recording they come
-// from; a check never reads the pack).
+// from; a check never reads the recordings).
 //
 // With arguments it is a simulator, so that the fitting scripts can run the
 // style on a key signal without the plug-in:
@@ -138,7 +138,7 @@ void checks()
     }
 
     // The base setting against the reference, sample by sample: the gain in
-    // dB read from the pack's probe recording of the base setting keyed by
+    // dB read from the probe recording of the base setting keyed by
     // `tstep` (48 kHz), at fixed times after the 0.5 s section at -10 dBFS
     // (1 kHz, on a -50 dBFS bed) starts and after it ends. The two rows of
     // numbers are printed by fit/upward/check_numbers.py.
@@ -175,7 +175,7 @@ void checks()
         }
     }
 
-    // Range 0 dB changes nothing (the pack's "no gain change" group: the
+    // Range 0 dB changes nothing (the recordings' "no gain change" group: the
     // output is the input bit for bit).
     {
         UserSettings s = base(ownStyle);

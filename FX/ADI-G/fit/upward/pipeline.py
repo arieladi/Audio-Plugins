@@ -219,7 +219,7 @@ def main():
     numbers = {"attackFloorMs": measure_attack_floor(rows), "holdFraction": measure_hold_fraction(rows)}
     numbers.update(fit_rest(rows, dict(numbers)))
     lines = ["// The fitted numbers of the Upward style, in the order of GateGainUpwardNumbers.h.",
-             "// Written by fit/upward/pipeline.py from the measurement pack; do not edit by hand."]
+             "// Written by fit/upward/pipeline.py from the recordings (see PROVENANCE.md); do not edit by hand."]
     for n in ORDER:
         t = "%.7g" % numbers[n]
         lines.append("%sf, // %s" % (t if ("." in t or "e" in t) else t + ".", n))

@@ -3,11 +3,10 @@
 // Style control stands on Guitar (how the trigger is read, the static law, the
 // timing, how the two channels are linked, what a held MIDI note does).
 //
-// This file, GateGainGuitar.cpp and GateGainGuitarFitted.inc belong to the builder
-// of the Guitar style. GateGain.cpp (frozen) calls the functions below and nothing
-// else of this style.
+// This file, GateGainGuitar.cpp and GateGainGuitarFitted.inc hold the Guitar
+// style. GateGain.cpp calls the functions below and nothing else of this style.
 //
-// Round 2: the style no longer runs the chain the other styles share. It keeps
+// The style does not run the chain the other styles share. It keeps
 // its own memory (State) and its own numbers (GateGainGuitarFitted.inc, written
 // by fit/guitar/pipeline.py). What it does is told at the top of
 // GateGainGuitar.cpp.

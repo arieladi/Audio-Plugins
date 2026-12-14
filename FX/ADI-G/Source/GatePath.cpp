@@ -1,7 +1,7 @@
 // The signal path of ADI-G, rebuilt from recordings of the reference.
 //
-// What a block goes through (every step was read from the measurement pack;
-// fit/README.md names the recordings and the scripts):
+// What a block goes through (every step was read from the recordings;
+// PROVENANCE.md names the scripts):
 //
 //   input --+--> [late by the latency] ------------------------> dry, bypass
 //           |
@@ -205,10 +205,10 @@ void runDown(const Halfband &filter, DownStage &stage, const float *in, float *o
 }
 
 // Second-order Butterworth section by the bilinear transform with the corner
-// frequency pre-warped (textbook); the pack's Listen to Key impulses fit it.
+// frequency pre-warped (textbook); the recorded Listen to Key impulses fit it.
 void designKeyFilter(KeyFilter &filter, bool highPass, double frequency, double rate) noexcept
 {
-    // A corner above the top share of the rate is held there (the pack's
+    // A corner above the top share of the rate is held there (the recorded
     // Low Pass 29700 Hz at 48 kHz).
     const double corner = std::clamp(frequency, 1.0, fitted::keyFilterTopShareOfRate * rate);
     const double k = std::tan(pi * corner / rate);

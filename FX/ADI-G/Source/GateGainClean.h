@@ -3,9 +3,8 @@
 // Style control stands on Clean (how the trigger is read, the static law, the
 // timing, how the two channels are linked, what a held MIDI note does).
 //
-// This file, GateGainClean.cpp and GateGainCleanFitted.inc belong to the builder
-// of the Clean style. GateGain.cpp (frozen) calls the functions below and
-// nothing else of this style.
+// This file, GateGainClean.cpp and GateGainCleanFitted.inc hold the Clean
+// style. GateGain.cpp calls the functions below and nothing else of this style.
 //
 // The detector, the opening pole and the gain itself are kept in the memory
 // the styles share (GainState::channel, see GateGain.h) with the meaning of its

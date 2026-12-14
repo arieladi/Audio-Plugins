@@ -2,14 +2,14 @@
 // The fitted numbers of the gain computer, one set per style.
 //
 // Every value here is measured from the reference's recordings by the scripts
-// in ../fit (see fit/README-gain.md). The values of Classic and Ducking are in
+// in ../fit (see PROVENANCE.md). The values of Classic and Ducking are in
 // GateGainFitted.inc, which fit/pipeline.py writes; do not edit that file by
 // hand. This header only says what each number means.
 //
-// Round 2: this header is frozen. Clean, Vocal, Guitar and Upward start with
-// one StyleFit each, in a file of their own (GateGainCleanFitted.inc and so
-// on, written by fit/clean/pipeline.py and so on); the builder of such a style
-// may stop using StyleFit and the grids below altogether.
+// Clean, Vocal, Guitar and Upward have numbers of their own, in a file of
+// their own (GateGainCleanFitted.inc and so on, written by
+// fit/clean/pipeline.py and so on); a style need not use StyleFit and the
+// grids below.
 #include "GateSettings.h"
 
 namespace adig::gain

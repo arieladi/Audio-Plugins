@@ -4,8 +4,6 @@
 // UserSettings from the parameters and hands the same values to the path
 // (GatePath.h) and to the gain computer (GateGain.h). The shell decides
 // nothing about the sound: it copies values and never combines them.
-//
-// See CLEAN-ROOM.md in the folder above for which part owns which control.
 namespace adig
 {
 // The plug-in is mono or stereo.

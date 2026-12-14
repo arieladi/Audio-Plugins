@@ -25,10 +25,10 @@
 // Every number of the chain is measured from the reference's recordings and
 // lives in GateGainFitted.inc (written by fit/pipeline.py).
 //
-// Round 2: this file holds the chain for Classic and Ducking and hands the
+// This file holds the chain for Classic and Ducking and hands the
 // four other styles to their own files (GateGainClean, GateGainVocal,
 // GateGainGuitar, GateGainUpward: a header, a source and a file of numbers
-// each). It is frozen: nobody changes it in round 2. See ROUND2.md.
+// each).
 #include "GateGain.h"
 #include "GateGainFit.h"
 #include <algorithm>

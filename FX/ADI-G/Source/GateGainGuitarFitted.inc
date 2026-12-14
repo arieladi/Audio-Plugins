@@ -1,4 +1,4 @@
-// Written by fit/guitar/pipeline.py from the measurement pack. Do not edit by hand.
+// Written by fit/guitar/pipeline.py from the recordings (see PROVENANCE.md). Do not edit by hand.
 // The fitted numbers of the Guitar style, by name (see GateGainGuitar.cpp).
     {"peakWindowBaseMs", 1},
     {"peakWindowPerHold", 0.06},

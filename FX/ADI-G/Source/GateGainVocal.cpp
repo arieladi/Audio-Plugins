@@ -1,5 +1,4 @@
-// The Vocal style of the gain computer of ADI-G. Owned by the builder of the
-// Vocal style (see GateGainVocal.h and ROUND2.md).
+// The Vocal style of the gain computer of ADI-G (see GateGainVocal.h).
 //
 // What the recordings of this style show, and what this file does (every
 // number is in GateGainVocalFitted.inc, written by fit/vocal/pipeline.py):
@@ -41,7 +40,7 @@
 // The forms of the opening, of the "just gone" time, of the latch and of the
 // last stretch are read off the recordings sample by sample. The "shorter
 // beginning" of a closing and its dependence on treble are forms chosen to fit
-// what the recordings show (see the notes in fit/vocal/README.md).
+// what the recordings show.
 #include "GateGainVocal.h"
 #include "GateGain.h"
 #include <algorithm>
