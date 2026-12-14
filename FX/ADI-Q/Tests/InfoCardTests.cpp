@@ -1115,23 +1115,59 @@ void testCardExtendedHoldAndFade()
     auto* card = findCardComponent<juce::Component>(*fixture.editor,
         [](const auto& component) { return component.getName() == "Band info card"; });
     requireCard(card && card->isVisible() && fixture.editor->getPeer() == nullptr, "Hold fixture must be visible without a native peer");
-    card->mouseExit(cardMouseEvent(*card, { -50, -50 }, { -50, -50 }));
-    fixture.graph->mouseMove(cardMouseEvent(*fixture.graph, { 0, 0 }, { 0, 0 }));
-    const auto started = juce::Time::getMillisecondCounterHiRes();
+    // The card reads the same wall clock as this test. Every check is placed by timestamps taken around each
+    // pump of the message loop, never by a fixed number of turns, so a slow or busy machine only delays a check.
+    const auto nowMs = [] { return juce::Time::getMillisecondCounterHiRes(); };
+    const auto pump = [] { drainCardCallbacks(); juce::Timer::callPendingTimersSynchronously(); };
+    constexpr double lateInHold = 3000.0, timerPeriod = 1000.0 / 30.0;
+    double armedTo = 0.0;
     bool checkedHold = false;
-    while (juce::Time::getMillisecondCounterHiRes() - started < 3550.0)
+    for (int attempt = 0; attempt < 5 && !checkedHold; ++attempt)
     {
-        drainCardCallbacks();
+        const auto armedFrom = nowMs();
+        card->mouseExit(cardMouseEvent(*card, { -50, -50 }, { -50, -50 }));
+        fixture.graph->mouseMove(cardMouseEvent(*fixture.graph, { 0, 0 }, { 0, 0 }));
+        armedTo = nowMs();
+        requireCard(card->isVisible() && card->getAlpha() == 1.0f, "Leaving the node must keep the readout fully visible");
+        // The hold began between armedFrom and armedTo, so it cannot end before armedFrom + hold.
+        const auto holdEndsNoEarlierThan = armedFrom + adiq::nodeReadoutHoldMilliseconds;
+        // Idle pumps stop one timer period before the late sample point, so the editor timer is due there; each
+        // pump that ends inside the hold must still show the card fully opaque.
+        double longestPump = 0.0;
+        for (;;)
+        {
+            const auto before = nowMs();
+            if (before + longestPump + timerPeriod + 5.0 >= armedTo + lateInHold) break;
+            pump();
+            const auto after = nowMs();
+            longestPump = std::max(longestPump, after - before);
+            if (after < holdEndsNoEarlierThan)
+                requireCard(card->isVisible() && card->getAlpha() == 1.0f, "Readout must remain fully visible for the extra three seconds");
+            juce::Thread::sleep(5);
+        }
+        // The late sample runs only the due timer, which updates the card at once, not the bounded dispatch loop.
+        while (nowMs() < armedTo + lateInHold) juce::Thread::sleep(1);
         juce::Timer::callPendingTimersSynchronously();
-        const auto elapsed = juce::Time::getMillisecondCounterHiRes() - started;
-        if (elapsed >= 3000.0 && elapsed < 3150.0)
+        // A stall that pushed the late sample past the hold leaves it unproven; arm the card again and retry.
+        if (nowMs() < holdEndsNoEarlierThan)
         {
             requireCard(card->isVisible() && card->getAlpha() == 1.0f, "Readout must remain fully visible for the extra three seconds");
             checkedHold = true;
         }
+    }
+    requireCard(checkedHold, "Readout hold could not be sampled late in the hold within five attempts");
+    // The fade ends by armedTo + hold + fade. The editor timer may run late on a busy machine, so the card is given
+    // a generous bound to disappear; once hidden it must stay hidden for ten more timer periods while idle.
+    const auto hiddenBy = armedTo + adiq::nodeReadoutHoldMilliseconds + adiq::nodeReadoutFadeMilliseconds + 2000.0;
+    while (card->isVisible() && nowMs() < hiddenBy) { pump(); juce::Thread::sleep(5); }
+    requireCard(!card->isVisible(), "Idle selected card must fade out without repeatedly reopening");
+    const auto watchUntil = nowMs() + 10.0 * timerPeriod;
+    for (int hiddenPumps = 0; hiddenPumps < 3 || nowMs() < watchUntil; ++hiddenPumps)
+    {
+        pump();
+        requireCard(!card->isVisible(), "Idle selected card must fade out without repeatedly reopening");
         juce::Thread::sleep(5);
     }
-    requireCard(checkedHold && !card->isVisible(), "Idle selected card must fade out without repeatedly reopening");
     const auto anchor = fixture.point(fixture.value("freq"), fixture.value("gain"));
     fixture.graph->mouseMove(cardMouseEvent(*fixture.graph, anchor, anchor));
     requireCard(card->isVisible() && card->getAlpha() == 1.0f, "Reentering the node must restore full card opacity immediately");
