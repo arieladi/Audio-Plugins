@@ -455,27 +455,9 @@ public:
         return true;
     }
 
-    bool stepPrevious()
-    {
-        if (items.empty())
-            refresh();
-        const int count = static_cast<int>(items.size());
-        if (count == 0)
-            return false;
-        const int nextIndex = (activeIdx < 0 || activeIdx >= count) ? (count - 1) : ((activeIdx - 1 + count) % count);
-        return loadPreset(nextIndex);
-    }
+    bool stepPrevious() { return stepBy(-1); }
 
-    bool stepNext()
-    {
-        if (items.empty())
-            refresh();
-        const int count = static_cast<int>(items.size());
-        if (count == 0)
-            return false;
-        const int nextIndex = (activeIdx < 0 || activeIdx >= count) ? 0 : ((activeIdx + 1) % count);
-        return loadPreset(nextIndex);
-    }
+    bool stepNext() { return stepBy(1); }
 
     juce::Result saveCurrent()
     {
@@ -754,10 +736,31 @@ private:
         lastSyncedFile = session.file;
     }
 
+    bool stepBy(int delta)
+    {
+        refresh();
+        const int count = static_cast<int>(items.size());
+        if (count == 0)
+            return false;
+        const bool hasActive = activeIdx >= 0 && activeIdx < count;
+        const int limit = hasActive ? (count - 1) : count;
+        int index = hasActive
+            ? ((activeIdx + delta + count) % count)
+            : (delta > 0 ? 0 : count - 1);
+        for (int attempt = 0; attempt < limit; ++attempt)
+        {
+            if (loadPreset(index))
+                return true;
+            index = (index + delta + count) % count;
+        }
+        return false;
+    }
+
     void updateButtons()
     {
         nameButton.setButtonText(displayText());
-        const bool canStep = items.size() > 1u || (items.size() == 1u && activeIdx < 0);
+        const bool canStep = static_cast<bool>(cfg.applyState) && static_cast<bool>(cfg.captureState)
+            && (!items.empty() || cfg.directory != juce::File{});
         prevButton.setEnabled(canStep);
         nextButton.setEnabled(canStep);
     }

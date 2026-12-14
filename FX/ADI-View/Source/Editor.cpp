@@ -59,12 +59,38 @@ juce::ValueTree parsePresetDocument(const juce::MemoryBlock& bytes)
     return {};
 }
 
+bool isSessionRoutingProperty(const juce::Identifier& key)
+{
+    const auto name = key.toString();
+    return name == "id"
+        || name == "shown"
+        || name == "name"
+        || name == "colour"
+        || name == "enabled"
+        || name == "target"
+        || name.startsWith("delay")
+        || (name.startsWith("scopeChannels") && name != "scopeChannels0");
+}
+
+void stripSessionRoutingProperties(juce::ValueTree& root)
+{
+    for (int i = root.getNumProperties() - 1; i >= 0; --i)
+    {
+        const auto key = root.getPropertyName(i);
+        if (isSessionRoutingProperty(key))
+            root.removeProperty(key, nullptr);
+    }
+}
+
 void stripVolatilePresetProperties(juce::ValueTree& node)
 {
-    if (node.hasType("View") || node.hasType("Pane"))
-        node.removeProperty("id", nullptr);
+    if (node.hasType("View"))
+        stripSessionRoutingProperties(node);
     if (node.hasType("Pane"))
+    {
+        node.removeProperty("id", nullptr);
         ScopeWaveAssets::attach(node, {});
+    }
     for (int i = 0; i < node.getNumChildren(); ++i)
     {
         auto child = node.getChild(i);
@@ -439,12 +465,7 @@ public:
             adi::PresetStore::defaultMaxFileBytes,
             &p.presetSession,
             viewFactoryPresets(),
-            [this]
-            {
-                juce::MemoryBlock bytes;
-                p.getStateInformation(bytes);
-                return bytes;
-            },
+            [this] { return capturePresetState(); },
             [this](const juce::MemoryBlock& bytes) { return applyPresetState(bytes); },
             viewStatesEqual,
             [this] { return static_cast<std::uint64_t>(p.settingsVersion.load(std::memory_order_acquire)); }
@@ -947,13 +968,30 @@ private:
         }
         presetBar.sync(force);
     }
+    juce::MemoryBlock capturePresetState() const
+    {
+        auto tree = p.settings();
+        stripSessionRoutingProperties(tree);
+        tree.setProperty("id", "1", nullptr);
+        return encodeViewState(tree);
+    }
     bool applyPresetState(const juce::MemoryBlock& bytes)
     {
         auto parsed = parsePresetDocument(bytes);
         if (!validDocument(parsed, false) || !scopeDocumentFits(parsed))
             return false;
-        const auto instanceId = p.settings()["id"];
-        parsed.setProperty("id", instanceId, nullptr);
+
+        // Keep the running session's identity and Sources Send routing intact across preset loads.
+        stripSessionRoutingProperties(parsed);
+        const auto live = p.settings();
+        for (int i = 0; i < live.getNumProperties(); ++i)
+        {
+            const auto key = live.getPropertyName(i);
+            if (isSessionRoutingProperty(key))
+                parsed.setProperty(key, live.getProperty(key), nullptr);
+        }
+        if (!validDocument(parsed, false) || !scopeDocumentFits(parsed))
+            return false;
 
         // Smoothly release transient monitoring and reference audition so loading a preset never clicks.
         endSweep();

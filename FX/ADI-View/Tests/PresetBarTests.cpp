@@ -576,6 +576,253 @@ bool testLoadingPresetNeverClicks(int hz) {
     return ok;
 }
 
+bool testSteppingSkipsUnreadableAndFindsOtherInstance() {
+    bool ok = true;
+    auto tempDir = juce::File::createTempFile("adiview-preset-step-resilience");
+    if (!check(tempDir.createDirectory().wasOk(), "create temp dir for step resilience test")) return false;
+    const juce::ScopeGuard removeTempDir{[&] { tempDir.deleteRecursively(); }};
+
+    auto makeBytes = [](const juce::String& s) {
+        juce::MemoryBlock b;
+        b.append(s.toRawUTF8(), s.getNumBytesAsUTF8());
+        return b;
+    };
+
+    // 1. Corrupt / unreadable files must not jam forward or backward stepping.
+    ok &= check(PresetStore::save(PresetStore::fileForName(tempDir, "Alpha"), makeBytes("gain=1.0")).wasOk(),
+                "save Alpha");
+    ok &= check(PresetStore::save(PresetStore::fileForName(tempDir, "Middle"), makeBytes("CORRUPT")).wasOk(),
+                "save corrupt Middle");
+    ok &= check(PresetStore::save(PresetStore::fileForName(tempDir, "Zebra"), makeBytes("gain=3.0")).wasOk(),
+                "save Zebra");
+
+    juce::String state = "gain=1.0";
+    std::uint64_t rev = 1;
+    PresetSession session;
+    PresetBar bar;
+    bar.configure({
+        "StepPlugin",
+        tempDir,
+        ".adipreset",
+        PresetStore::defaultMaxFileBytes,
+        &session,
+        {},
+        [&] { return makeBytes(state); },
+        [&](const juce::MemoryBlock& b) {
+            const auto text = juce::String::fromUTF8(static_cast<const char*>(b.getData()), static_cast<int>(b.getSize()));
+            if (!text.startsWith("gain=")) return false;
+            state = text;
+            ++rev;
+            return true;
+        },
+        {},
+        [&] { return rev; }
+    });
+
+    ok &= check(bar.activeName() == "Alpha" && !bar.isDirty(), "Should start cleanly on Alpha");
+    ok &= check(bar.stepNext() && bar.activeName() == "Zebra" && state == "gain=3.0" && !bar.isDirty(),
+                "stepNext must skip corrupt Middle and land on Zebra");
+    ok &= check(bar.stepPrevious() && bar.activeName() == "Alpha" && state == "gain=1.0" && !bar.isDirty(),
+                "stepPrevious must skip corrupt Middle and land back on Alpha");
+
+    // Wrapping past a corrupt file at the end/start in both directions.
+    ok &= check(PresetStore::save(PresetStore::fileForName(tempDir, "ZZBad"), makeBytes("CORRUPT_END")).wasOk(),
+                "save corrupt ZZBad");
+    ok &= check(bar.stepPrevious() && bar.activeName() == "Zebra" && state == "gain=3.0",
+                "stepPrevious from Alpha must refresh, skip ZZBad, and wrap to Zebra");
+    ok &= check(bar.stepNext() && bar.activeName() == "Alpha" && state == "gain=1.0",
+                "stepNext from Zebra must skip ZZBad and wrap to Alpha");
+
+    // 2. Externally deleted active preset file must not jam stepping.
+    ok &= check(bar.stepNext() && bar.activeName() == "Zebra", "step to Zebra before external delete");
+    ok &= check(PresetStore::fileForName(tempDir, "Zebra").deleteFile(), "externally delete Zebra");
+    ok &= check(bar.stepNext() && bar.activeName() == "Alpha" && state == "gain=1.0",
+                "stepNext after active preset file was deleted must refresh and land on Alpha");
+
+    // 3. When all other entries are unreadable, stepping tries each once and fails cleanly without wiping edits.
+    state = "gain=9.5";
+    ++rev;
+    bar.sync();
+    ok &= check(bar.isDirty(), "Alpha should be dirty after edit");
+    ok &= check(!bar.stepNext() && bar.activeName() == "Alpha" && state == "gain=9.5" && bar.isDirty(),
+                "stepNext when all other entries are unreadable must return false and preserve unsaved edits");
+    ok &= check(!bar.stepPrevious() && bar.activeName() == "Alpha" && state == "gain=9.5" && bar.isDirty(),
+                "stepPrevious when all other entries are unreadable must return false and preserve unsaved edits");
+
+    // 4. All entries unreadable (no valid presets at all): terminates cleanly and leaves state untouched.
+    ok &= check(PresetStore::fileForName(tempDir, "Alpha").deleteFile(), "delete Alpha so only corrupt files remain");
+    ok &= check(!bar.stepNext() && state == "gain=9.5", "stepNext with only corrupt presets must return false");
+    ok &= check(!bar.stepPrevious() && state == "gain=9.5", "stepPrevious with only corrupt presets must return false");
+
+    // 5. Preset saved by another instance must be found by < / > stepping without opening the menu.
+    auto sharedDir = tempDir.getChildFile("shared-instances");
+    if (!check(sharedDir.createDirectory().wasOk(), "create shared instances dir")) return false;
+    juce::String stateA = "gain=0.0", stateB = "gain=0.0";
+    std::uint64_t revA = 1, revB = 1;
+    PresetSession sessionA, sessionB;
+    PresetBar barA, barB;
+    auto configureInstance = [&](PresetBar& targetBar, PresetSession& targetSession, juce::String& targetState, std::uint64_t& targetRev) {
+        targetBar.configure({
+            "SharedPlugin",
+            sharedDir,
+            ".adipreset",
+            PresetStore::defaultMaxFileBytes,
+            &targetSession,
+            {
+                { "Default", [&] { return makeBytes("gain=0.0"); } },
+                { "Bright", [&] { return makeBytes("gain=2.0"); } }
+            },
+            [&] { return makeBytes(targetState); },
+            [&](const juce::MemoryBlock& b) {
+                const auto text = juce::String::fromUTF8(static_cast<const char*>(b.getData()), static_cast<int>(b.getSize()));
+                if (!text.startsWith("gain=")) return false;
+                targetState = text;
+                ++targetRev;
+                return true;
+            },
+            {},
+            [&] { return targetRev; }
+        });
+    };
+    configureInstance(barA, sessionA, stateA, revA);
+    configureInstance(barB, sessionB, stateB, revB);
+    ok &= check(barA.presetCount() == 2 && barB.presetCount() == 2, "Both instances start with 2 factory presets");
+
+    stateB = "gain=6.0";
+    ++revB;
+    barB.sync();
+    ok &= check(barB.saveAs("From Instance B").wasOk(), "Instance B saveAs failed");
+
+    // Without calling barA.refresh() or opening its menu, stepping on barA must discover "From Instance B".
+    ok &= check(barA.stepPrevious() && barA.presetCount() == 3 && barA.activeName() == "From Instance B"
+                    && stateA == "gain=6.0" && !barA.isDirty(),
+                "Instance A stepPrevious must refresh and discover preset saved by instance B");
+    ok &= check(barA.stepNext() && barA.activeName() == "Default",
+                "Instance A stepNext should wrap cleanly to Default");
+    ok &= check(barA.stepNext() && barA.activeName() == "Bright",
+                "Instance A stepNext should advance to Bright");
+    ok &= check(barA.stepNext() && barA.activeName() == "From Instance B" && stateA == "gain=6.0",
+                "Instance A stepNext should advance to preset saved by instance B");
+
+    return ok;
+}
+
+bool testAdiViewPresetPreservesSourcesRouting() {
+    bool ok = true;
+    auto tempDir = juce::File::createTempFile("adiview-preset-sources");
+    if (!check(tempDir.createDirectory().wasOk(), "create temp dir for Sources routing test")) return false;
+    const juce::ScopeGuard removeTempDir{[&] { tempDir.deleteRecursively(); }};
+
+    auto processor = std::make_unique<Processor>(false, tempDir.getChildFile("no-startup.adiview"));
+    processor->setPresetDirectoryForTesting(tempDir);
+    const auto originalId = processor->settings()["id"].toString();
+
+    std::unique_ptr<juce::AudioProcessorEditor> editor(processor->createEditor());
+    if (!check(editor != nullptr, "create ADI-View editor for Sources test")) return false;
+    editor->setSize(1280, 760);
+    auto* bar = findPresetBar(*editor);
+    if (!check(bar != nullptr, "find PresetBar in ADI-View for Sources test")) return false;
+
+    ok &= check(bar->activeName() == "Default" && !bar->isDirty(), "ADI-View starts clean on Default");
+
+    // 1. Editing Sources routing (shown sends and per-send delays) must NOT mark preset changed.
+    processor->edit([](auto& s) {
+        s.setProperty("shown", "1111222233334444,5555666677778888", nullptr);
+        s.setProperty("delay1111222233334444", 12.5, nullptr);
+        s.setProperty("delay5555666677778888", -3.75, nullptr);
+        s.setProperty("scopeChannels1111222233334444", 2, nullptr);
+        s.setProperty("name", "Master Bus", nullptr);
+        s.setProperty("colour", "ff65baff", nullptr);
+    });
+    bar->sync();
+    ok &= check(!bar->isDirty() && bar->displayText() == "Default",
+                "Changing Sources routing (shown/delays/endpoint metadata) must not mark preset as changed");
+
+    // 2. Loading a factory preset must preserve the session's Sources routing intact.
+    ok &= check(bar->stepNext(), "stepNext to second factory preset failed");
+    {
+        const auto s = processor->settings();
+        ok &= check(s["id"].toString() == originalId, "Loading preset must preserve instance id");
+        ok &= check(s["shown"].toString() == "1111222233334444,5555666677778888",
+                    "Loading factory preset must preserve shown sends");
+        ok &= check(std::abs(double(s["delay1111222233334444"]) - 12.5) < 1.e-9,
+                    "Loading factory preset must preserve first send delay");
+        ok &= check(std::abs(double(s["delay5555666677778888"]) - (-3.75)) < 1.e-9,
+                    "Loading factory preset must preserve second send delay");
+        ok &= check(int(s["scopeChannels1111222233334444"]) == 2,
+                    "Loading factory preset must preserve per-send scope channel");
+        ok &= check(s["name"].toString() == "Master Bus" && s["colour"].toString() == "ff65baff",
+                    "Loading factory preset must preserve instance name and colour");
+        ok &= check(!bar->isDirty(), "Preset should remain clean immediately after loading");
+    }
+
+    // 3. Saving a user preset must NOT write session Sources routing properties into the preset file.
+    processor->edit([](auto& s) { s.setProperty("strip", false, nullptr); });
+    bar->sync();
+    ok &= check(bar->isDirty(), "Changing real preset property (strip) must mark preset dirty");
+    ok &= check(bar->saveAs("Clean Preset").wasOk(), "saveAs Clean Preset failed");
+    ok &= check(!bar->isDirty(), "saveAs must clear dirty mark");
+    {
+        juce::MemoryBlock diskBytes;
+        const auto savedFile = PresetStore::fileForName(tempDir, "Clean Preset");
+        ok &= check(PresetStore::load(savedFile, diskBytes).wasOk(), "load saved Clean Preset from disk");
+        const auto savedTree = readWaveDocument(diskBytes.getData(), static_cast<int>(diskBytes.getSize()));
+        ok &= check(validDocument(savedTree, false), "Saved preset file must remain a valid ADI-View document");
+        ok &= check(!bool(savedTree["strip"]), "Saved preset file must retain actual preset setting (strip=false)");
+        ok &= check(!savedTree.hasProperty("shown"), "Saved preset file must not contain session 'shown' property");
+        ok &= check(!savedTree.hasProperty("delay1111222233334444") && !savedTree.hasProperty("delay5555666677778888"),
+                    "Saved preset file must not contain session send delay properties");
+        ok &= check(!savedTree.hasProperty("scopeChannels1111222233334444"),
+                    "Saved preset file must not contain per-send scopeChannels property");
+        ok &= check(!savedTree.hasProperty("name") && !savedTree.hasProperty("colour"),
+                    "Saved preset file must not contain session endpoint name/colour properties");
+    }
+
+    // 4. Loading a preset file containing foreign project routing (e.g. from another project or older export)
+    // must keep the current session's Sources routing and not import the foreign Send IDs or delays.
+    {
+        auto foreign = initialState(false, 0x9999aaaa00001111ULL);
+        foreign.setProperty("strip", false, nullptr);
+        foreign.setProperty("shown", "9999aaaa00001111", nullptr);
+        foreign.setProperty("delay9999aaaa00001111", 42.0, nullptr);
+        foreign.setProperty("name", "Other Project", nullptr);
+        const auto foreignBytes = stateBytesFor(foreign);
+        ok &= check(PresetStore::save(PresetStore::fileForName(tempDir, "Foreign Session"), foreignBytes).wasOk(),
+                    "save Foreign Session preset");
+    }
+    bar->refresh();
+    int foreignIdx = -1;
+    for (int i = 0; i < bar->presetCount(); ++i)
+        if (bar->entries()[static_cast<std::size_t>(i)].name == "Foreign Session") foreignIdx = i;
+    if (!check(foreignIdx >= 0, "Foreign Session preset not found")) return false;
+    ok &= check(bar->loadPreset(foreignIdx), "load Foreign Session preset failed");
+    {
+        const auto s = processor->settings();
+        ok &= check(s["id"].toString() == originalId, "Loading foreign preset must preserve instance id");
+        ok &= check(s["shown"].toString() == "1111222233334444,5555666677778888",
+                    "Loading foreign preset must preserve current session's shown sends");
+        ok &= check(std::abs(double(s["delay1111222233334444"]) - 12.5) < 1.e-9,
+                    "Loading foreign preset must preserve current session's send delay");
+        ok &= check(!s.hasProperty("delay9999aaaa00001111"),
+                    "Loading foreign preset must not import foreign send delay");
+        ok &= check(s["name"].toString() == "Master Bus",
+                    "Loading foreign preset must preserve current session's endpoint name");
+        ok &= check(!bool(s["strip"]), "Loading foreign preset must apply preset's workspace settings");
+        ok &= check(!bar->isDirty(), "Foreign preset should be clean right after load");
+    }
+
+    // 5. Editing Sources routing after loading a user preset must still leave preset clean.
+    processor->edit([](auto& s) {
+        s.setProperty("shown", "5555666677778888", nullptr);
+        s.setProperty("delay5555666677778888", 1.25, nullptr);
+    });
+    bar->sync();
+    ok &= check(!bar->isDirty() && bar->displayText() == "Foreign Session",
+                "Changing Sources routing on a loaded user preset must not mark it dirty");
+
+    return ok;
+}
+
 } // namespace
 
 int main() {
@@ -589,8 +836,16 @@ int main() {
         std::cerr << "testMenuSaveSaveAsDeleteAndStepping failed\n";
         ok = false;
     }
+    if (!testSteppingSkipsUnreadableAndFindsOtherInstance()) {
+        std::cerr << "testSteppingSkipsUnreadableAndFindsOtherInstance failed\n";
+        ok = false;
+    }
     if (!testAdiViewAdoptionUndoAndOlderPreset()) {
         std::cerr << "testAdiViewAdoptionUndoAndOlderPreset failed\n";
+        ok = false;
+    }
+    if (!testAdiViewPresetPreservesSourcesRouting()) {
+        std::cerr << "testAdiViewPresetPreservesSourcesRouting failed\n";
         ok = false;
     }
     for (int hz : {48000, 96000}) {
