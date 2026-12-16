@@ -1,92 +1,26 @@
 #pragma once
-#include "Curves.h"
+#include "ClipRouting.h"
+#include "ClipShapes.h"
 #include "Parameters.h"
 #include <juce_dsp/juce_dsp.h>
 namespace adiclip
 {
-struct Biquad
-{
-    std::array<double, 5> c{1, 0, 0, 0, 0};
-    std::array<std::array<double, 2>, 2> z{};
-    void coefficients(const juce::dsp::IIR::Coefficients<double>::Ptr &p)
-    {
-        const auto *v = p->getRawCoefficients();
-        const auto order = p->getFilterOrder();
-        c = order == 1 ? std::array<double, 5>{v[0], v[1], 0, v[2], 0}
-                       : std::array<double, 5>{v[0], v[1], v[2], v[3], v[4]};
-    }
-    void process(float* samples, size_t count, size_t channel) noexcept
-    {
-        auto [z1, z2] = z[channel];
-        const auto [b0, b1, b2, a1, a2] = c;
-        for (size_t i = 0; i < count; ++i)
-        {
-            const double x = samples[i];
-            const double y = b0 * x + z1;
-            z1 = b1 * x - a1 * y + z2;
-            z2 = b2 * x - a2 * y;
-            samples[i] = static_cast<float>(y);
-        }
-        z[channel] = {z1, z2};
-    }
-    void snap() noexcept
-    {
-        for (auto &s : z)
-            for (auto &x : s)
-                if (std::abs(x) <= double(1e-8f))
-                    x = 0;
-    }
-    void reset() noexcept { z = {}; }
-};
-struct SplitFilter
-{
-    double g = 0, h = 1;
-    static constexpr double r = 1.4142135623730951;
-    std::array<std::array<double, 4>, 2> z{};
-    void frequency(double f, double sr) noexcept
-    {
-        g = std::tan(juce::MathConstants<double>::pi * f / sr);
-        h = 1 / (1 + r * g + g * g);
-    }
-    template<int Type> double tick(double x, int ch) noexcept
-    {
-        auto &s = z[(size_t)ch];
-        double hi = (x - (r + g) * s[0] - s[1]) * h;
-        double band = s[0] + g * hi;
-        s[0] = band + g * hi;
-        double lo = band * g + s[1];
-        s[1] = lo + band * g;
-        if constexpr (Type == 2)
-            return (lo - band * r) + hi;
-        hi = ((Type == 0 ? lo : hi) - (r + g) * s[2] - s[3]) * h;
-        band = s[2] + g * hi;
-        s[2] = band + g * hi;
-        lo = band * g + s[3];
-        s[3] = lo + band * g;
-        return Type == 0 ? lo : hi;
-    }
-    void reset() noexcept { z = {}; }
-    void snap() noexcept
-    {
-        for (auto &s : z)
-            for (auto &x : s)
-                if (std::abs(x) <= double(1e-8f))
-                    x = 0;
-    }
-};
 class ColourStage
 {
   public:
-    bool dcEnabled = true;
     float inputPeak = 0;
-    void prepare(double sr);
+    shapes::ShapeState state;
+    void prepare(double sr, int channels);
     void reset() noexcept;
-    void process(juce::dsp::AudioBlock<float> block, int mode, float soften, float threshold,
+    void process(juce::dsp::AudioBlock<float> block, int mode, float soften, float thresholdDb,
                  bool multiband) noexcept;
-
-  private:
-    Biquad dc, hp30, peak, shelf, hp100;
-    template <int M> void run(juce::dsp::AudioBlock<float> b, float k, float t, bool multiband) noexcept;
+};
+// What a quality bank hands to the next one: the single-band shaper, the four
+// band shapers, and the routing.
+struct History
+{
+    std::array<shapes::ShapeState, 5> shapes;
+    routing::RoutingState routing;
 };
 class Bank
 {
@@ -101,25 +35,23 @@ class Bank
     }
     void process(juce::AudioBuffer<float> &b, const Values &v, bool forceBypass);
     int latency() const noexcept { return latencySamples; }
-    std::array<bool, 5> dcHistory() const noexcept;
-    void setDcHistory(const std::array<bool, 5> &h) noexcept;
+    History history() const noexcept;
+    void adoptHistory(const History &h) noexcept;
 
   private:
     std::unique_ptr<juce::dsp::Oversampling<float>> oversampler;
-    juce::dsp::DryWetMixer<float> mixer{128};
+    routing::RoutingState routes;
     ColourStage full;
     std::array<ColourStage, 4> colour;
-    // Each half shares its first crossover and phase correction before
-    // branching into the final low/high filters.
-    std::array<std::array<SplitFilter, 4>, 2> split;
     std::array<juce::AudioBuffer<float>, 4> bands;
-    juce::AudioBuffer<float> original, bandDry;
+    juce::AudioBuffer<float> beforeShaping, bandDry, dry;
+    // The input delayed by the reported latency (one ring per channel).
+    juce::AudioBuffer<float> dryRing;
+    int dryRingPosition = 0;
     juce::SmoothedValue<float> inputGain{1.f}, outputGain{1.f};
-    std::array<float, 3> lastFrequency{-1, -1, -1};
     double rate = 48000, highRate = 48000;
     int latencySamples = 0;
-    void updateCrossovers(const Values &v);
-    template<int Half> void splitPair(juce::dsp::AudioBlock<float> input) noexcept;
+    void delayDry(int channels, int samples) noexcept;
 };
 class Engine
 {

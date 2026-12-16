@@ -3,8 +3,8 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 namespace adiclip
 {
-inline const juce::StringArray modes{"Smooth",    "Crisp",   "Tube",           "Tape",
-                                     "Germanium", "Silicon", "Guitar Amp", "Broken Speaker"};
+// Display names only; saved states store the index (0-7), so the order is fixed.
+inline const juce::StringArray modes{"Soft", "Hard", "Valve", "Tape", "Diode A", "Diode B", "Amp", "Speaker"};
 inline const juce::StringArray factors{"Off", "2x", "4x", "8x", "16x", "32x"};
 enum Param
 {
