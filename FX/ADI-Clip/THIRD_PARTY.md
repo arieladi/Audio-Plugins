@@ -9,6 +9,5 @@ This project selects JUCE's AGPLv3 licensing option. Preserve JUCE's
 archive includes the pristine pinned JUCE source and the ADI-Clip build files;
 no framework patches are required for this plugin.
 
-ADI-Clip's implementation and graphics are original. It does not embed or
-require another audio plugin, a proprietary SDK or reference recordings.
+ADI-Clip does not embed or require another audio plugin or a proprietary SDK.
 No third-party author endorses ADI-Clip.

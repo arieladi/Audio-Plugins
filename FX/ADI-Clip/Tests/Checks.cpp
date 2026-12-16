@@ -3,11 +3,13 @@
 #include <iostream>
 #include <memory>
 #include <stdexcept>
+#include "ShapeChecks.h"
 static void check(bool b, const char *message)
 {
     if (!b)
         throw std::runtime_error(message);
 }
+#include "RoutingChecks.h"
 struct Gestures : juce::AudioProcessorParameter::Listener
 {
     int starts = 0, ends = 0;
@@ -36,29 +38,122 @@ static void testLargeHostBlockHistory()
     }
 }
 
-static void testColourStageBoundaries()
+static void testShapeInterface()
 {
     using namespace adiclip;
-    const auto& c = curveConstants;
-    for (float threshold : {0.f, .25f, .75f, 1.f})
-        for (float limit : {.35f, 1.f})
+    check(shapes::modeCount == modes.size(), "one shape per mode name");
+    for (int mode = 0; mode < shapes::modeCount; ++mode)
+    {
+        (void)shapes::needsOversampling(mode);
+        for (float soften : {0.f, 50.f, 100.f})
+            for (float thresholdDb : {-48.f, -12.f, 0.f})
+                for (bool fourBand : {false, true})
+                {
+                    shapes::Settings settings;
+                    settings.softenPercent = soften;
+                    settings.thresholdDb = thresholdDb;
+                    settings.thresholdGain = juce::Decibels::decibelsToGain(thresholdDb);
+                    settings.fourBand = fourBand;
+                    settings.sampleRate = 96000.;
+                    for (float x : {-16.f, -1.f, -.5f, -0.f, 0.f, 1e-30f, .5f, 1.f, 16.f})
+                        check(std::isfinite(shapes::shapeSample(mode, x, settings)), "shapeSample finite");
+                    shapes::ShapeState state, other;
+                    shapes::prepareState(state, settings.sampleRate, 2);
+                    shapes::prepareState(other, settings.sampleRate * 2, 2);
+                    juce::AudioBuffer<float> audio(2, 64);
+                    for (int block = 0; block < 4; ++block)
+                    {
+                        for (int ch = 0; ch < 2; ++ch)
+                            for (int i = 0; i < 64; ++i)
+                                audio.setSample(ch, i, 4.f * std::sin(float(block * 64 + i) * (.07f + .01f * ch)));
+                        shapes::shapeBlock(mode, audio.getArrayOfWritePointers(), 2, 64, settings, state);
+                        for (int ch = 0; ch < 2; ++ch)
+                            for (int i = 0; i < 64; ++i)
+                                check(std::isfinite(audio.getSample(ch, i)), "shapeBlock finite");
+                    }
+                    shapes::carryHistory(state, other);
+                    shapes::resetState(state);
+                }
+    }
+}
+
+static void testRoutingInterface()
+{
+    using namespace adiclip;
+    constexpr int n = 64;
+    for (const double rate : {44100., 48000., 96000., 1536000.})
+        for (const int channels : {1, 2})
         {
-            const auto stage = [&](float value) {
-                return bounded(knee(value, threshold, static_cast<float>(c.up8)),
-                               -static_cast<float>(c.up8), 2.42f);
-            };
-            for (float x : {-1.8f, -threshold, -0.f, 0.f, threshold,
-                            std::nextafter(threshold, 1.8f), 1.8f})
+            routing::RoutingState state, other;
+            routing::prepare(state, rate, rate * 2, channels);
+            routing::prepare(other, rate, rate * 4, channels);
+            juce::AudioBuffer<float> input(2, n), dry(2, n), work(2, n);
+            std::array<juce::AudioBuffer<float>, routing::bandCount> bands;
+            std::array<std::array<float *, routing::maxChannels>, routing::bandCount> bandChannels{};
+            std::array<float *const *, routing::bandCount> bandPointers{};
+            for (size_t b = 0; b < bands.size(); ++b)
             {
-                const float tube = bounded(static_cast<float>(knee(stage(x), threshold, limit) * c.tubeTrim),
-                                           -limit, limit);
-                const float tape = bounded(static_cast<float>(knee(stage(stage(x)), threshold, limit) * c.tapeTrim),
-                                           -limit, limit);
-                const auto actualTube = shape<2>(x, threshold, limit);
-                const auto actualTape = shape<3>(x, threshold, limit);
-                check(std::memcmp(&tube, &actualTube, sizeof(float)) == 0 &&
-                      std::memcmp(&tape, &actualTape, sizeof(float)) == 0, "colour curve knee or zero changed");
+                bands[b].setSize(2, n);
+                for (int ch = 0; ch < 2; ++ch)
+                    bandChannels[b][(size_t)ch] = bands[b].getWritePointer(ch);
+                bandPointers[b] = bandChannels[b].data();
             }
+            // Crossovers at the ends of their ranges, in and out of order.
+            for (const auto &hz : {std::array<float, 3>{40.f, 100.f, 1000.f}, std::array<float, 3>{250.f, 6000.f, 16000.f},
+                                   std::array<float, 3>{250.f, 100.f, 1000.f}, std::array<float, 3>{100.f, 1000.f, 10000.f}})
+                for (int block = 0; block < 4; ++block)
+                {
+                    for (int ch = 0; ch < 2; ++ch)
+                        for (int i = 0; i < n; ++i)
+                        {
+                            const float x = 4.f * std::sin(float(block * n + i) * (.07f + .01f * ch));
+                            input.setSample(ch, i, x);
+                            dry.setSample(ch, i, .5f * x);
+                        }
+                    routing::setCrossovers(state, hz[0], hz[1], hz[2]);
+                    routing::splitBands(input.getArrayOfReadPointers(), bandPointers.data(), channels, n, state);
+                    for (const auto &band : bands)
+                        for (int ch = 0; ch < channels; ++ch)
+                            for (int i = 0; i < n; ++i)
+                                check(std::isfinite(band.getSample(ch, i)), "splitBands finite");
+                    for (int b = 0; b < routing::bandCount; ++b)
+                        for (float bandMix : {0.f, 50.f, 100.f})
+                        {
+                            work.makeCopyOf(input);
+                            routing::blendBand(b, bandMix, bands[(size_t)b].getArrayOfReadPointers(),
+                                               work.getArrayOfWritePointers(), channels, n, state);
+                        }
+                    for (float midSide : {-100.f, 0.f, 100.f})
+                        if (channels == 2)
+                        {
+                            work.makeCopyOf(input);
+                            routing::stereoBeforeShaping(midSide, work.getWritePointer(0), work.getWritePointer(1), n, state);
+                            routing::stereoAfterShaping(midSide, work.getWritePointer(0), work.getWritePointer(1), n, state);
+                        }
+                    for (bool delta : {false, true})
+                        for (bool bypassed : {false, true})
+                            for (bool guardOn : {false, true})
+                                for (float mixPercent : {0.f, 50.f, 100.f})
+                                    for (float ceilingDb : {-48.f, -6.f, 0.f})
+                                    {
+                                        routing::OutputSettings settings;
+                                        settings.mixPercent = mixPercent;
+                                        settings.delta = delta;
+                                        settings.bypassed = bypassed;
+                                        settings.guardOn = guardOn;
+                                        settings.ceilingDb = ceilingDb;
+                                        work.makeCopyOf(input);
+                                        routing::afterShaping(settings, input.getArrayOfReadPointers(),
+                                                              work.getArrayOfWritePointers(), channels, n, state);
+                                        routing::finishOutput(settings, dry.getArrayOfReadPointers(),
+                                                              work.getArrayOfWritePointers(), channels, n, state);
+                                        for (int ch = 0; ch < channels; ++ch)
+                                            for (int i = 0; i < n; ++i)
+                                                check(std::isfinite(work.getSample(ch, i)), "finishOutput finite");
+                                    }
+                }
+            routing::carryHistory(state, other);
+            routing::reset(state);
         }
 }
 
@@ -193,7 +288,10 @@ int main(int argc, char **argv)
         }
         testPlaybackQuality();
         testLargeHostBlockHistory();
-        testColourStageBoundaries();
+        testShapeInterface();
+        shapechecks::run(check);
+        testRoutingInterface();
+        routingchecks::run();
         testCrossoverStrip();
         {
             auto modelPtr = std::make_unique<ClipProcessor>();
