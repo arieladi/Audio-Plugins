@@ -28460,7 +28460,7 @@ void runMode(float *const *d, int nc, int n, const Plan &p, ShapeState &st, doub
 
 void prepareState(ShapeState &state, double sampleRate, int channels) noexcept
 {
-    state = {};
+    state = ShapeState{};
     state.sampleRate = (sampleRate > 0 && std::isfinite(sampleRate)) ? sampleRate : 48000.0;
     state.channels = std::clamp(channels, 1, maxChannels);
     for (int m = 0; m < modeCount; ++m)
